@@ -1,11 +1,9 @@
 # StableSlice
 
 This repository contains the datasets and replication package for the paper:
-***StableSlice: Expanding Context and Stabilizing Verdicts for LLM-Based Static Analysis Warning Triage***.
+***A Wider Lens for Steadier LLM Verdicts on Static Analysis Warnings***.
 
-It ships **thin warning manifests** (warning location + cloning/source info, but
-no extracted callers or function bodies) plus the full pipeline code so you can
-reproduce the StableSlice approach end to end:
+It ships the full pipeline code so you can reproduce the StableSlice approach end to end:
 
 1. **Clone** each project at the exact commit referenced by a warning.
 2. **Build** a tree-sitter call graph for each project.
