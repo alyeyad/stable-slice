@@ -1,7 +1,7 @@
 # StableSlice
 
 This repository contains the datasets and replication package for the paper:
-***StableSlice: Caller-Context Expansion and Verdict Stabilization for Filtering Static-Analysis False Alarms***.
+***StableSlice: Expanding Context and Stabilizing Verdicts for LLM-Based Static Analysis Warning Triage***.
 
 It ships **thin warning manifests** (warning location + cloning/source info, but
 no extracted callers or function bodies) plus the full pipeline code so you can
