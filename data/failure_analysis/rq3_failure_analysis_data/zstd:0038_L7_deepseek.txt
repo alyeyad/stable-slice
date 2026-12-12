@@ -1,0 +1,24 @@
+{
+  "label": "TP",
+  "reason": "offsetCode from attacker-controlled compressed bitstream is used as an index into offsetPrefix without any runtime bounds check. The comment '<= maxOff, by table construction' is not enforced by code in this snippet, so a malicious input can produce an out-of-bounds array read.",
+  "evidence": [
+    {
+      "file": "/home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v05.c",
+      "lines": "L40 in ZSTDv05_decompressSequences",
+      "role": "dangerous_source",
+      "note": "BITv05_initDStream initializes seqState.DStream from attacker-controlled ip (seqStart), making the DStream fully attacker-influenced."
+    },
+    {
+      "file": "/home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v05.c",
+      "lines": "L31 in ZSTDv05_decodeSequence",
+      "role": "taint_propagator",
+      "note": "FSEv05_peakSymbol extracts offsetCode from the attacker-influenced DStream without sanitization."
+    },
+    {
+      "file": "/home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v05.c",
+      "lines": "L34 in ZSTDv05_decodeSequence",
+      "role": "dangerous_sink",
+      "note": "offsetPrefix[offsetCode] where offsetCode may exceed the array bounds (MaxOff) leads to an out-of-bounds read."
+    }
+  ]
+}

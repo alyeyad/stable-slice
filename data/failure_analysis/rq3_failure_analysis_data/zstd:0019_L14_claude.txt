@@ -1,0 +1,30 @@
+Looking at the SAST finding, the warning is about a potential SEGV/stack-buffer-underflow/stack-use-after-scope at:
+
+```c
+tableDecode[highThreshold--].symbol = (FSE_FUNCTION_TYPE)s;
+```
+
+The key question is: can `highThreshold` underflow (wrap around as a `U32`) causing an out-of-bounds write?
+
+**Analysis:**
+
+- `highThreshold` is `U32 const tableSize - 1` (L09), where `tableSize = 1 << tableLog`.
+- The loop at L21 iterates `s` from 0 to `maxSV1-1`.
+- Each time `normalizedCounter[s] == -1`, `highThreshold` is decremented.
+- The FSE specification guarantees that the number of symbols with probability -1 (low probability) cannot exceed `tableSize - 1`. However, this is only guaranteed if `normalizedCounter` is a valid normalized counter.
+
+**The critical question:** Is `normalizedCounter` validated before this point?
+
+Looking at the callers:
+- In `FSE_decompress_wksp` (caller level 1), `normalizedCounter` comes from `FSE_readNCount()` which reads from compressed input. The result is checked for errors, but the *content* of the normalized counter is not further validated before calling `FSE_buildDTable`.
+- The sanity checks in `FSE_buildDTable` itself (L12-L13) only check `maxSymbolValue` and `tableLog` bounds, not whether the sum of normalized counts is valid.
+
+If a malicious/corrupted input provides a `normalizedCounter` where more than `tableSize` symbols have value `-1`, then `highThreshold` (a `U32`) would wrap around from 0 to `0xFFFFFFFF`, causing `tableDecode[highThreshold]` to write far outside the allocated table buffer.
+
+The `tableDecode` buffer is allocated as `dt+1` where `dt` is a caller-provided `FSE_DTable*`. The size of this buffer is `tableSize` entries. If `highThreshold` wraps, the write goes to a huge offset.
+
+**However**, `FSE_readNCount` is supposed to produce a valid normalized counter where the sum equals `tableSize`. If it does, the number of `-1` entries is bounded by `tableSize`. But the SAST tool is flagging that there's no explicit check preventing underflow if the input is malformed in a way that `FSE_readNCount` doesn't catch.
+
+Given that this is a decompression path processing untrusted input, and the only guard is `FSE_readNCount`'s error checking (which may not catch all malformed inputs that produce too many `-1` entries), this is a plausible vulnerability path.
+
+{"label":"TP","reason":"In FSE_buildDTable, highThreshold is a U32 initialized to tableSize-1. For each symbol s where normalizedCounter[s]==-1, highThreshold is decremented. If a malformed/attacker-controlled normalizedCounter (coming from FSE_readNCount on untrusted compressed input) contains more than tableSize symbols with value -1, highThreshold wraps around from 0 to 0xFFFFFFFF as an unsigned integer, causing tableDecode[highThreshold--].symbol to write far outside the allocated tableDecode buffer (which has only tableSize entries). The only guards are the maxSymbolValue and tableLog range checks at L12-L13, which do not bound the number of -1 entries in normalizedCounter. FSE_readNCount may not reject all inputs that produce an excessive number of -1 entries.","evidence":[{"file":"unknown","lines":"L09","role":"dangerous_source","note":"highThreshold is U32 initialized to tableSize-1; if decremented more than tableSize times it wraps around to a huge value"},{"file":"unknown","lines":"L12-L13","role":"mitigation","note":"Only checks maxSymbolValue and tableLog bounds, does not validate that the number of -1 entries in normalizedCounter is bounded by tableSize"},{"file":"unknown","lines":"L22-L24","role":"dangerous_sink","note":"tableDecode[highThreshold--].symbol write: if highThreshold wraps (U32 underflow), this writes far outside the allocated tableDecode buffer of size tableSize"},{"file":"lib/common/fse_decompress.c","lines":"L10-L11","role":"taint_propagator","note":"normalizedCounter comes from FSE_readNCount on attacker-controlled compressed input; error is checked but content validity (sum constraint) may not fully prevent excessive -1 entries"}]}

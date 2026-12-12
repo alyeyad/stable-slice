@@ -1,0 +1,15 @@
+Looking at the `getHTTPResponse` function, I need to identify what specific memory buffer issue the SAST tool is flagging.
+
+**Key issue: Line 110 — `memcpy(buf, header_buf + endofheaders, n)`**
+
+At L109: `n = header_buf_used - endofheaders;`
+
+`header_buf_used` can be up to `header_buf_len` (which grows dynamically), and `endofheaders` is at minimum 3 (e.g., `\n\n` case gives `endofheaders = i+1` where `i >= 1`). So `n = header_buf_used - endofheaders` could be up to `header_buf_used - 3`.
+
+But `buf` is a fixed 2048-byte stack buffer (L004). The `receivedata` call at L026 reads at most 2048 bytes into `buf`, so `header_buf_used` starts at most 2048 per iteration. However, across multiple loop iterations (if `endofheaders` remains 0), `header_buf_used` accumulates: each iteration appends `n` bytes (up to 2048) to `header_buf`, so `header_buf_used` can grow well beyond 2048.
+
+When `endofheaders` is finally found, `n = header_buf_used - endofheaders` could be much larger than 2048, and then `memcpy(buf, header_buf + endofheaders, n)` writes up to `header_buf_used - endofheaders` bytes into the 2048-byte `buf` stack buffer — a classic stack buffer overflow.
+
+The data comes from a network socket (`receivedata(s, buf, 2048, ...)`), making this attacker-controlled (a malicious HTTP server can delay sending `\r\n\r\n` across many packets to inflate `header_buf_used`).
+
+{"label":"TP","reason":"After multiple loop iterations accumulating data into header_buf (which grows via realloc), header_buf_used can far exceed 2048. When endofheaders is finally found, n = header_buf_used - endofheaders is computed and then memcpy(buf, header_buf + endofheaders, n) copies that many bytes into the fixed 2048-byte stack buffer buf, causing a stack buffer overflow. A malicious HTTP server can trigger this by withholding the \\r\\n\\r\\n header terminator across many 2048-byte packets.","evidence":[{"file":"unknown","lines":"L004","role":"dangerous_sink","note":"buf is a fixed 2048-byte stack buffer"},{"file":"unknown","lines":"L026","role":"dangerous_source","note":"receivedata reads network data into buf; attacker-controlled HTTP server controls when \\r\\n\\r\\n appears"},{"file":"unknown","lines":"L034-L036","role":"taint_propagator","note":"header_buf is realloc'd to header_buf_used + n each iteration, so header_buf_used grows unboundedly across loop iterations as long as endofheaders == 0"},{"file":"unknown","lines":"L109","role":"taint_propagator","note":"n = header_buf_used - endofheaders; this value can be much larger than 2048 after multiple iterations"},{"file":"unknown","lines":"L110","role":"dangerous_sink","note":"memcpy(buf, header_buf + endofheaders, n) copies up to header_buf_used-endofheaders bytes into the 2048-byte stack buf with no bounds check"}]}

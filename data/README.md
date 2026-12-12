@@ -1,7 +1,7 @@
 # StableSlice Dataset
 
-This folder contains the warning datasets used in the StableSlice study, together
-with the source needed to reconstruct each warning's surrounding code context.
+This folder contains the warning datasets used in the StableSlice study, vendored
+Juliet sources, and the saved artifacts for the RQ3 failure analysis.
 
 The datasets cover two evaluation settings:
 
@@ -25,13 +25,16 @@ data/
   juliet/
     testcases/                 # vendored Juliet source for the 918 warnings
       <CWE>/<sNN>/<testcase>/...
+  failure_analysis/
+    RQ3_Annotation.csv.csv     # case index and two annotators' codes
+    rq3_failure_analysis_data/ # saved context slices and model responses
 ```
 
 ## How a warning locates its source code
 
-- **Real-world warnings** do not ship source code. Each record carries `project_url`
-  and `commit_id`; clone the repository at that commit, and `file_path` is then
-  relative to the repository root.
+- **Real-world warnings** do not ship full source checkouts. Each record carries
+  `project_url` and `commit_id`; clone the repository at that commit, and
+  `file_path` is then relative to the repository root.
 - **Juliet warnings** ship their source in this package. `file_path` (which begins
   with `testcases/`) is relative to the `juliet/` folder, e.g.
   `juliet/<file_path>`.
@@ -130,6 +133,16 @@ distinct warning location), preserving the original
 plus the shared support files (`io.c`, `std_testcase.h`, ...) required to compile and
 to reconstruct the call graph. Every Juliet warning's `file_path` resolves to a file
 under this directory.
+
+---
+
+## RQ3 failure analysis
+
+- The [annotation CSV](failure_analysis/RQ3_Annotation.csv.csv) has one case row
+  per warning. Match CSV `ID` to JSONL `warning_id` and `Commit Hash` to
+  `commit_id`. `A1` and `A2` are the two annotators'.
+- The [saved text files](failure_analysis/rq3_failure_analysis_data/) include one
+  context slice and two model responses per case.
 
 ---
 

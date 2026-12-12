@@ -1,0 +1,24 @@
+{
+  "label": "TP",
+  "reason": "If normalizedCounter contains more -1 entries than the table size, highThreshold will underflow (wrap to UINT32_MAX) leading to an out-of-bounds write in tableDecode. No bound check exists, and the array content originates from attacker-controlled compressed input.",
+  "evidence": [
+    {
+      "file": "/home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v04.c::FSE_buildDTable",
+      "lines": "L27",
+      "role": "dangerous_sink",
+      "note": "tableDecode[highThreshold--].symbol write, where highThreshold can underflow beyond index 0."
+    },
+    {
+      "file": "/home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v04.c::FSE_decompress",
+      "lines": "L14",
+      "role": "dangerous_source",
+      "note": "FSE_readNCount fills counting array from compressed input; can produce many -1 entries."
+    },
+    {
+      "file": "/home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v04.c::FSE_decompress",
+      "lines": "L20",
+      "role": "taint_propagator",
+      "note": "counting passed as normalizedCounter to FSE_buildDTable."
+    }
+  ]
+}

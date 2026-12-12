@@ -1,0 +1,56 @@
+Looking at the SAST finding for `libxsmm_sparse_csc_reader`, I need to identify what buffer operation could be out of bounds.
+
+**Key observations:**
+
+1. **L023**: `fgets(l_line, l_line_length, ...)` reads up to `l_line_length` (512) bytes into `l_line` which is 513 bytes — correct.
+
+2. **L024**: `if ( strlen(l_line) == l_line_length )` — this checks if the line is exactly 512 chars (meaning the buffer was filled, possibly truncated). This is the overflow guard, but it's slightly wrong: `fgets` reads at most `l_line_length - 1 = 511` chars plus a null terminator, so `strlen` can be at most 511 for a normal line. If the line is exactly 511 chars + newline, `fgets` would store 511 chars + `\0`, and `strlen` = 511 ≠ 512, so the check would not trigger. However, this is a logic issue, not a direct buffer overflow.
+
+3. **L093**: `(*o_row_idx)[l_i] = l_row;` — `l_i` is incremented each iteration (L095), but there's **no check** that `l_i < *o_element_count` before writing. The buffer `*o_row_idx` was allocated with size `*o_element_count` (L041). If the file contains more data rows than declared in the header, `l_i` can exceed `*o_element_count`, causing an out-of-bounds write.
+
+4. **L094**: `(*o_values)[l_i] = l_value;` — same issue.
+
+5. **L098**: `(*o_column_idx)[l_column+1] = l_i;` — `l_column` comes from file data (L082), decremented at L091. If `l_column` (after decrement) >= `*o_column_count`, this writes out of bounds. The buffer was allocated with size `*o_column_count + 1` (L042). There's no bounds check on `l_column` before use.
+
+6. **L097**: `l_column_idx_id[l_column] = 1;` — same `l_column` issue.
+
+The file content is attacker-controlled (it's read from a file path provided as a command-line argument). The header declares `o_element_count` and `o_column_count`, but subsequent data lines can contain values exceeding those bounds with no validation, leading to heap buffer overflows.
+
+```json
+{
+  "label": "TP",
+  "reason": "File-supplied row/column indices and element count are used without bounds checking before writing into heap buffers. Specifically: (1) l_i is incremented per data line with no check that l_i < *o_element_count before writing to (*o_row_idx)[l_i] and (*o_values)[l_i], so a file with more data rows than declared causes heap OOB writes; (2) l_column (from file data) is used as (*o_column_idx)[l_column+1] and l_column_idx_id[l_column] with no check that l_column < *o_column_count, so an out-of-range column value causes heap OOB writes.",
+  "evidence": [
+    {
+      "file": "unknown",
+      "lines": "L082",
+      "role": "dangerous_source",
+      "note": "l_row, l_column, l_value are read from attacker-controlled file content via sscanf; no bounds validation follows"
+    },
+    {
+      "file": "unknown",
+      "lines": "L091",
+      "role": "taint_propagator",
+      "note": "l_row and l_column are decremented but not range-checked against o_row_count or o_column_count"
+    },
+    {
+      "file": "unknown",
+      "lines": "L093-L094",
+      "role": "dangerous_sink",
+      "note": "(*o_row_idx)[l_i] and (*o_values)[l_i] written with l_i unbounded; buffer allocated for exactly *o_element_count entries; if file has more entries than declared, heap OOB write occurs"
+    },
+    {
+      "file": "unknown",
+      "lines": "L097-L098",
+      "role": "dangerous_sink",
+      "note": "l_column_idx_id[l_column] and (*o_column_idx)[l_column+1] written with file-supplied l_column; no check that l_column < *o_column_count; heap OOB write if l_column >= o_column_count"
+    },
+    {
+      "file": "unknown",
+      "lines": "L041-L044",
+      "role": "context",
+      "note": "Buffers allocated based on header-declared counts; subsequent data lines can exceed these counts with no enforcement"
+    }
+  ]
+}
+```

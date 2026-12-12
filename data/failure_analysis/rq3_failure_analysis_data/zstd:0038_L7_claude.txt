@@ -1,0 +1,48 @@
+Looking at the SAST finding, the warning is on line L34:
+
+```c
+offset = offsetPrefix[offsetCode] + BITv05_readBits(&(seqState->DStream), nbBits);
+```
+
+The array `offsetPrefix` is declared at L27-L30 with size `MaxOff+1`. The index `offsetCode` comes from `FSEv05_peakSymbol(&(seqState->stateOffb))` at L31, with the comment `/* <= maxOff, by table construction */`.
+
+The key question is: can `offsetCode` exceed `MaxOff`? The comment says it's bounded by table construction, but `FSEv05_peakSymbol` reads from `seqState->stateOffb`, which is initialized from `DTableOffb` (which comes from compressed input). If the FSE table is constructed from attacker-controlled compressed data, the symbol values in the table could potentially exceed `MaxOff`.
+
+However, looking at the FSE decoding: `FSEv05_peakSymbol` reads a symbol from the FSE state, which is bounded by the FSE table's `maxSymbolValue`. The FSE table is built during `ZSTDv05_decodeSeqHeaders` from the compressed stream. If the table construction enforces that symbols are ≤ MaxOff, then the bound holds. The comment "by table construction" suggests this is the intended invariant.
+
+Without seeing the FSE table construction code, I cannot verify whether the table construction truly enforces `offsetCode <= MaxOff` when processing attacker-controlled input. The comment is an assertion about correctness, not a runtime check. If a malformed input could produce an FSE table with symbols > MaxOff, the array access would be out of bounds.
+
+Given this is legacy decompression code processing potentially untrusted compressed data, and the only protection is a comment asserting a property of table construction (not a runtime bounds check), this is a plausible vulnerability path from attacker-controlled compressed input.
+
+```json
+{
+  "label": "UNKNOWN",
+  "reason": "The array access offsetPrefix[offsetCode] is guarded only by a comment asserting offsetCode <= MaxOff 'by table construction'. Whether the FSE table construction in ZSTDv05_decodeSeqHeaders actually enforces this bound for all malformed inputs is not visible in the provided code. Without seeing FSEv05_initDState and the table-building logic, it cannot be determined if an attacker-controlled compressed stream could produce an offsetCode exceeding MaxOff.",
+  "evidence": [
+    {
+      "file": "zstd_v05.c",
+      "lines": "L31",
+      "role": "dangerous_source",
+      "note": "offsetCode comes from FSEv05_peakSymbol on stateOffb, which is initialized from attacker-controlled compressed input via DTableOffb"
+    },
+    {
+      "file": "zstd_v05.c",
+      "lines": "L34",
+      "role": "dangerous_sink",
+      "note": "offsetPrefix[offsetCode] array access; array has MaxOff+1 elements; no runtime bounds check on offsetCode before this access"
+    },
+    {
+      "file": "zstd_v05.c",
+      "lines": "L31",
+      "role": "mitigation",
+      "note": "Comment states offsetCode <= maxOff 'by table construction', but this is not a runtime guard; correctness depends on FSE table-building code not shown"
+    },
+    {
+      "file": "zstd_v05.c (caller level 1)",
+      "lines": "L42-L43",
+      "role": "context",
+      "note": "stateOffb is initialized from DTableOffb which is populated from compressed input in ZSTDv05_decodeSeqHeaders; table construction code not provided"
+    }
+  ]
+}
+```

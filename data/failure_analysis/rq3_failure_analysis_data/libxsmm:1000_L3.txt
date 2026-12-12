@@ -1,0 +1,808 @@
+### SAST finding
+Warning type: CWE-119: Improper Restriction of Operations within the Bounds of a Memory Buffer
+Warning code line: void libxsmm_sparse_csc_reader( libxsmm_generated_code* io_generated_code,
+
+### Function containing the warning line
+// Enclosing function body 1
+L001: LIBXSMM_API_INTERN
+L002: void libxsmm_sparse_csc_reader( libxsmm_generated_code* io_generated_code,
+L003:                                 const char*             i_csc_file_in,
+L004:                                 unsigned int**          o_row_idx,
+L005:                                 unsigned int**          o_column_idx,
+L006:                                 double**                o_values,
+L007:                                 unsigned int*           o_row_count,
+L008:                                 unsigned int*           o_column_count,
+L009:                                 unsigned int*           o_element_count ) {
+L010:   FILE *l_csc_file_handle;
+L011:   const unsigned int l_line_length = 512;
+L012:   char l_line[512/*l_line_length*/+1];
+L013:   unsigned int l_header_read = 0;
+L014:   unsigned int* l_column_idx_id = NULL;
+L015:   unsigned int l_i = 0;
+L016: 
+L017:   l_csc_file_handle = fopen( i_csc_file_in, "r" );
+L018:   if ( l_csc_file_handle == NULL ) {
+L019:     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_CSC_INPUT );
+L020:     return;
+L021:   }
+L022: 
+L023:   while (fgets(l_line, l_line_length, l_csc_file_handle) != NULL) {
+L024:     if ( strlen(l_line) == l_line_length ) {
+L025:       free(*o_row_idx); free(*o_column_idx); free(*o_values); free(l_column_idx_id);
+L026:       *o_row_idx = 0; *o_column_idx = 0; *o_values = 0;
+L027:       fclose( l_csc_file_handle ); /* close mtx file */
+L028:       LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_CSC_READ_LEN );
+L029:       return;
+L030:     }
+L031:     /* check if we are still reading comments header */
+L032:     if ( l_line[0] == '%' ) {
+L033:       continue;
+L034:     } else {
+L035:       /* if we are the first line after comment header, we allocate our data structures */
+L036:       if ( l_header_read == 0 ) {
+L037:         if (3 == sscanf(l_line, "%u %u %u", o_row_count, o_column_count, o_element_count) &&
+L038:             0 != *o_row_count && 0 != *o_column_count && 0 != *o_element_count)
+L039:         {
+L040:           /* allocate CSC data structure matching mtx file */
+L041:           *o_row_idx = (unsigned int*) malloc(sizeof(unsigned int) * (*o_element_count));
+L042:           *o_column_idx = (unsigned int*) malloc(sizeof(unsigned int) * ((size_t)(*o_column_count) + 1));
+L043:           *o_values = (double*) malloc(sizeof(double) * (*o_element_count));
+L044:           l_column_idx_id = (unsigned int*) malloc(sizeof(unsigned int) * (*o_column_count));
+L045: 
+L046:           /* check if mallocs were successful */
+L047:           if ( ( *o_row_idx == NULL )      ||
+L048:                ( *o_column_idx == NULL )   ||
+L049:                ( *o_values == NULL )       ||
+L050:                ( l_column_idx_id == NULL ) ) {
+L051:             free(*o_row_idx); free(*o_column_idx); free(*o_values); free(l_column_idx_id);
+L052:             *o_row_idx = 0; *o_column_idx = 0; *o_values = 0;
+L053:             fclose(l_csc_file_handle); /* close mtx file */
+L054:             LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_CSC_ALLOC_DATA );
+L055:             return;
+L056:           }
+L057: 
+L058:           /* set everything to zero for init */
+L059:           memset(*o_row_idx, 0, sizeof(unsigned int) * (*o_element_count));
+L060:           memset(*o_column_idx, 0, sizeof(unsigned int) * ((size_t)(*o_column_count) + 1));
+L061:           memset(*o_values, 0, sizeof(double) * (*o_element_count));
+L062:           memset(l_column_idx_id, 0, sizeof(unsigned int) * (*o_column_count));
+L063: 
+L064:           /* init column idx */
+L065:           for (l_i = 0; l_i <= *o_column_count; ++l_i) {
+L066:             (*o_column_idx)[l_i] = *o_element_count;
+L067:           }
+L068:           /* init */
+L069:           (*o_column_idx)[0] = 0;
+L070:           l_i = 0;
+L071:           l_header_read = 1;
+L072:         } else {
+L073:           LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_CSC_READ_DESC );
+L074:           fclose( l_csc_file_handle ); /* close mtx file */
+L075:           return;
+L076:         }
+L077:       /* now we read the actual content */
+L078:       } else {
+L079:         unsigned int l_row = 0, l_column = 0;
+L080:         double l_value = 0;
+L081:         /* read a line of content */
+L082:         if ( sscanf(l_line, "%u %u %lf", &l_row, &l_column, &l_value) != 3 ) {
+L083:           free(*o_row_idx); free(*o_column_idx); free(*o_values); free(l_column_idx_id);
+L084:           *o_row_idx = 0; *o_column_idx = 0; *o_values = 0;
+L085:           fclose(l_csc_file_handle); /* close mtx file */
+L086:           LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_CSC_READ_ELEMS );
+L087:           return;
+L088:         }
+L089:         /* adjust numbers to zero termination */
+L090:         LIBXSMM_ASSERT(0 != l_row && 0 != l_column);
+L091:         l_row--; l_column--;
+L092:         /* add these values to row and value structure */
+L093:         (*o_row_idx)[l_i] = l_row;
+L094:         (*o_values)[l_i] = l_value;
+L095:         l_i++;
+L096:         /* handle columns, set id to own for this column, yeah we need to handle empty columns */
+L097:         l_column_idx_id[l_column] = 1;
+L098:         (*o_column_idx)[l_column+1] = l_i;
+L099:       }
+L100:     }
+L101:   }
+L102: 
+L103:   /* close mtx file */
+L104:   fclose( l_csc_file_handle );
+L105: 
+L106:   /* check if we read a file which was consistent */
+L107:   if ( l_i != (*o_element_count) ) {
+L108:     free(*o_row_idx); free(*o_column_idx); free(*o_values); free(l_column_idx_id);
+L109:     *o_row_idx = 0; *o_column_idx = 0; *o_values = 0;
+L110:     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_CSC_LEN );
+L111:     return;
+L112:   }
+L113: 
+L114:   if ( l_column_idx_id != NULL ) {
+L115:     /* let's handle empty columns */
+L116:     for ( l_i = 0; l_i < (*o_column_count); l_i++) {
+L117:       if ( l_column_idx_id[l_i] == 0 ) {
+L118:         (*o_column_idx)[l_i+1] = (*o_column_idx)[l_i];
+L119:       }
+L120:     }
+L121: 
+L122:     /* free helper data structure */
+L123:     free( l_column_idx_id );
+L124:   }
+L125: }
+
+### Caller Context
+## Caller level 1
+
+### Caller function: /mnt/slicing/clones/libxsmm_151481489192/samples/edge/bsparse_scsoa.c::('func', 'original_main', 'int', False, ('int', 'char*'))
+
+L001: int main(int argc, char* argv[]) {
+L002:   int M = ( argc == 7 ) ? atoi(argv[1]) : 9;
+L003:   int N = ( argc == 7 ) ? atoi(argv[2]) : 10;
+L004:   int K = ( argc == 7 ) ? atoi(argv[3]) : 20;
+L005:   unsigned int N_CRUNS = ( argc == 7 ) ? atoi(argv[4]) : 8;
+L006:   unsigned int REPS =    ( argc == 7 ) ? atoi(argv[5]) : 1;
+L007:   char* l_csc_file =     ( argc == 7 ) ?      argv[6]  : "file.csc";
+L008: 
+L009:   const libxsmm_gemm_prefetch_type prefetch = LIBXSMM_GEMM_PREFETCH_NONE;
+L010:   const int flags = LIBXSMM_GEMM_FLAGS('N', 'N');
+L011:   const REALTYPE alpha = 1, beta = 1;
+L012: 
+L013:   edge_mat_desc mat_desc = libxsmm_sparse_csc_reader_desc( l_csc_file );
+L014:   unsigned int l_rowcount = mat_desc.row_count;
+L015:   unsigned int l_colcount = mat_desc.col_count;
+L016:   unsigned int l_elements = mat_desc.num_elements;
+L017: 
+L018:   REALTYPE* l_a = (REALTYPE*)libxsmm_aligned_malloc(K * M * N_CRUNS * sizeof(REALTYPE), 64);
+L019:   REALTYPE* l_b_de = (REALTYPE*)libxsmm_aligned_malloc(K * N * sizeof(REALTYPE), 64);
+L020:   REALTYPE* l_b_sp = NULL;
+L021:   unsigned int* l_colptr = NULL;
+L022:   unsigned int* l_rowidx = NULL;
+L023:   REALTYPE* l_b_sp_padded = NULL;
+L024:   unsigned int* l_colptr_padded = NULL;
+L025:   unsigned int* l_rowidx_padded = NULL;
+L026:   REALTYPE* l_c_gold = (REALTYPE*)libxsmm_aligned_malloc(M * N * N_CRUNS * sizeof(REALTYPE), 64);
+L027:   REALTYPE* l_c_asm = (REALTYPE*)libxsmm_aligned_malloc(M * N * N_CRUNS * sizeof(REALTYPE), 64);
+L028:   REALTYPE l_max_error = 0.0;
+L029:   unsigned int l_k, l_n;
+L030:   int l_i, l_j, l_jj;
+L031: 
+L032:   LIBXSMM_VLA_DECL(3, REALTYPE, l_p_a, l_a, K, N_CRUNS);
+L033:   LIBXSMM_VLA_DECL(3, REALTYPE, l_p_c_asm, l_c_asm, N, N_CRUNS);
+L034:   LIBXSMM_VLA_DECL(3, REALTYPE, l_p_c_gold, l_c_gold, N, N_CRUNS);
+L035: 
+L036:   libxsmm_descriptor_blob l_xgemm_blob;
+L037:   const libxsmm_gemm_descriptor* l_xgemm_desc = 0;
+L038:   LIBXSMM_MMFUNCTION_TYPE(REALTYPE) mykernel = NULL;
+L039: 
+L040:   unsigned long long l_start, l_end;
+L041:   double l_total;
+L042: 
+L043:   if (argc != 7) {
+L044:     fprintf( stderr, "arguments: M CRUNS #iters csc-file!\n" );
+L045:     exit(-1);
+L046:   }
+L047: 
+L048:   if ((unsigned int)K != l_rowcount) {
+L049:     fprintf( stderr, "arguments K needs to match number of rows of the sparse matrix!\n" );
+L050:     exit(-1);
+L051:   }
+L052: 
+L053:   if ((unsigned int)N != l_colcount) {
+L054:     fprintf( stderr, "arguments N needs to match number of columns of the sparse matrix!\n" );
+L055:     exit(-1);
+L056:   }
+L057: 
+L058:   if (M != 9) {
+L059:     fprintf( stderr, "arguments M needs to match 9!\n" );
+L060:     exit(-1);
+L061:   }
+L062: 
+L063:   /* touch A */
+L064:   for ( l_i = 0; l_i < M; l_i++) {
+L065:     for ( l_j = 0; l_j < K; l_j++) {
+L066:       for ( l_k = 0; l_k < N_CRUNS; l_k++ ) {
+L067:         LIBXSMM_VLA_ACCESS(3, l_p_a, l_i, l_j, l_k, K, N_CRUNS) = (REALTYPE)libxsmm_rand_f64();
+L068:       }
+L069:     }
+L070:   }
+L071: 
+L072:   /* touch C */
+L073:   for ( l_i = 0; l_i < M; l_i++) {
+L074:     for ( l_j = 0; l_j < N; l_j++) {
+L075:       for ( l_k = 0; l_k < N_CRUNS; l_k++ ) {
+L076:         LIBXSMM_VLA_ACCESS(3, l_p_c_gold, l_i, l_j, l_k, N, N_CRUNS) = (REALTYPE)0.0;
+L077:         LIBXSMM_VLA_ACCESS(3, l_p_c_asm,  l_i, l_j, l_k, N, N_CRUNS) = (REALTYPE)0.0;
+L078:       }
+L079:     }
+L080:   }
+L081: 
+L082:   /* read B, csc */
+L083:   libxsmm_sparse_csc_reader(  l_csc_file,
+L084:                              &l_colptr,
+L085:                              &l_rowidx,
+L086:                              &l_b_sp,
+L087:                              &l_rowcount, &l_colcount, &l_elements );
+L088: 
+L089:   /* copy b to dense */
+L090:   printf("csc matrix data structure we just read:\n");
+L091:   printf("rows: %u, columns: %u, elements: %u\n", l_rowcount, l_colcount, l_elements);
+L092: 
+L093:   for ( l_n = 0; l_n < (((unsigned int)K) * N); l_n++) {
+L094:     l_b_de[l_n] = 0.0;
+L095:   }
+L096: 
+L097:   for ( l_n = 0; l_n < (unsigned int)N; l_n++) {
+L098:     const unsigned int l_colelems = l_colptr[l_n+1] - l_colptr[l_n];
+L099:     assert(l_colptr[l_n+1] >= l_colptr[l_n]);
+L100: 
+L101:     for ( l_k = 0; l_k < l_colelems; l_k++) {
+L102:       l_b_de[(l_rowidx[l_colptr[l_n] + l_k] * N) + l_n] = l_b_sp[l_colptr[l_n] + l_k];
+L103:     }
+L104:   }
+L105: 
+L106:   /* pad B to a better qmadd matrix */
+L107:   if ( libxsmm_get_target_archid() == LIBXSMM_X86_AVX512_KNM ) {
+L108:     qfma_fill_in( l_b_de, K, N, &l_colptr_padded, &l_rowidx_padded, &l_b_sp_padded );
+L109:     printf("qfma padded CSC matrix data structure we just read:\n");
+L110:     printf("rows: %u, columns: %u, elements: %u\n", l_rowcount, l_colcount, l_colptr_padded[N]);
+L111:   }
+L112: 
+L113:   /* dense routine */
+L114:   l_start = libxsmm_timer_tick();
+L115: #if 1
+L116:   for ( l_n = 0; l_n < REPS; l_n++) {
+L117:     for ( l_i = 0; l_i < M; l_i++) {
+L118:       for ( l_j = 0; l_j < N; l_j++) {
+L119:         for ( l_jj = 0; l_jj < K; l_jj++) {
+L120:           LIBXSMM_PRAGMA_SIMD
+L121:           for (l_k = 0; l_k < N_CRUNS; l_k++) {
+L122:             LIBXSMM_VLA_ACCESS(3, l_p_c_gold, l_i, l_j, l_k, N, N_CRUNS)
+L123:               +=   LIBXSMM_VLA_ACCESS(3, l_p_a, l_i, l_jj, l_k, K, N_CRUNS)
+L124:                  * l_b_de[(l_jj*N)+l_j];
+L125:           }
+L126:         }
+L127:       }
+L128:     }
+L129:   }
+L130: #endif
+L131:   l_end = libxsmm_timer_tick();
+L132:   l_total = libxsmm_timer_duration(l_start, l_end);
+L133:   printf("%fs for dense\n", l_total);
+L134:   printf("%f GFLOPS for dense\n", ((double)((double)REPS * (double)M * (double)N * (double)K * (double)N_CRUNS) * 2.0) / (l_total * 1.0e9));
+L135: 
+L136:   l_xgemm_desc = libxsmm_gemm_descriptor_dinit(&l_xgemm_blob, LIBXSMM_GEMM_PRECISION(REALTYPE),
+L137:     M, N, K, K, 0, N, alpha, beta, flags, prefetch);
+L138: 
+L139:   /* sparse routine */
+L140: #if defined(__EDGE_EXECUTE_F32__)
+L141:   if ( libxsmm_get_target_archid() == LIBXSMM_X86_AVX512_KNM ) {
+L142:     mykernel = libxsmm_create_xcsc_soa(l_xgemm_desc, l_colptr_padded, l_rowidx_padded, (const void*)l_b_sp).smm;
+L143:   } else {
+L144:     mykernel = libxsmm_create_xcsc_soa(l_xgemm_desc, l_colptr, l_rowidx, (const void*)l_b_sp).smm;
+L145:   }
+L146: #else
+L147:   mykernel = libxsmm_create_xcsc_soa(l_xgemm_desc, l_colptr, l_rowidx, (const void*)l_b_sp).dmm;
+L148: #endif
+L149: 
+L150:   if ( libxsmm_get_target_archid() == LIBXSMM_X86_AVX512_KNM ) {
+L151:     l_start = libxsmm_timer_tick();
+L152:     for ( l_n = 0; l_n < REPS; l_n++) {
+L153: #if defined(__EDGE_EXECUTE_F32__)
+L154:       mykernel( l_a, l_b_sp_padded, l_c_asm );
+L155: #else
+L156:       mykernel( l_a, l_b_sp, l_c_asm );
+L157: #endif
+L158:     }
+L159:     l_end = libxsmm_timer_tick();
+L160:   } else {
+L161:     l_start = libxsmm_timer_tick();
+L162:     for ( l_n = 0; l_n < REPS; l_n++) {
+L163:       mykernel( l_a, l_b_sp, l_c_asm );
+L164:     }
+L165:     l_end = libxsmm_timer_tick();
+L166:   }
+L167:   l_total = libxsmm_timer_duration(l_start, l_end);
+L168:   printf("%fs for sparse (asm)\n", l_total);
+L169:   printf("%f GFLOPS for sparse (asm)\n", ((double)((double)REPS * (double)M * (double)l_elements * (double)N_CRUNS) * 2.0) / (l_total * 1.0e9));
+L170: 
+L171:   /* check for errors */
+L172:   l_max_error = (REALTYPE)0.0;
+L173:   for ( l_i = 0; l_i < M; l_i++) {
+L174:     for ( l_j = 0; l_j < N; l_j++) {
+L175:       for ( l_k = 0; l_k < N_CRUNS; l_k++ ) {
+L176:         if (fabs( LIBXSMM_VLA_ACCESS(3, l_p_c_gold, l_i, l_j, l_k, N, N_CRUNS)
+L177:                     - LIBXSMM_VLA_ACCESS(3, l_p_c_asm, l_i, l_j, l_k, N, N_CRUNS) ) > l_max_error ) {
+L178:           l_max_error = (REALTYPE)fabs( LIBXSMM_VLA_ACCESS(3, l_p_c_gold, l_i, l_j, l_k, N, N_CRUNS)
+L179:                                        -LIBXSMM_VLA_ACCESS(3, l_p_c_asm, l_i, l_j, l_k, N, N_CRUNS) );
+L180:         }
+L181:       }
+L182:     }
+L183:   }
+L184:   printf("max error: %f\n", l_max_error);
+L185: 
+L186:   printf("PERFDUMP,%s,%u,%i,%i,%i,%u,%u,%f,%f,%f\n", l_csc_file, REPS, M, N, K, l_elements, M * l_elements * N_CRUNS * 2, l_max_error, l_total, ((double)((double)REPS * (double)M * (double)l_elements * (double)N_CRUNS) * 2.0) / (l_total * 1.0e9) );
+L187: 
+L188:   /* free */
+L189:   libxsmm_free( l_b_de );
+L190:   libxsmm_free( l_a );
+L191:   libxsmm_free( l_c_gold );
+L192:   libxsmm_free( l_c_asm );
+L193: 
+L194:   free( l_b_sp );
+L195:   free( l_colptr );
+L196:   free( l_rowidx );
+L197:   if ( l_b_sp_padded != NULL )   free( l_b_sp_padded );
+L198:   if ( l_colptr_padded != NULL ) free( l_colptr_padded );
+L199:   if ( l_rowidx_padded != NULL ) free( l_rowidx_padded );
+L200: 
+L201: 
+L202:   return 0;
+L203: }
+
+### Caller function: /mnt/slicing/clones/libxsmm_151481489192/src/generator_spgemm.c::('func', 'libxsmm_generator_spgemm', 'LIBXSMM_API', False, ('constchar*', 'constchar*', 'constlibxsmm_gemm_descriptor*', 'constchar*', 'constchar*', 'constint'))
+
+L001: LIBXSMM_API
+L002: void libxsmm_generator_spgemm( const char*                    i_file_out,
+L003:                                const char*                    i_routine_name,
+L004:                                const libxsmm_gemm_descriptor* i_xgemm_desc,
+L005:                                const char*                    i_arch,
+L006:                                const char*                    i_file_in,
+L007:                                const int                      i_is_csr ) {
+L008:   /* CSC/CSR structure */
+L009:   unsigned int* l_row_idx = NULL;
+L010:   unsigned int* l_column_idx = NULL;
+L011:   double* l_values = NULL;
+L012:   unsigned int l_row_count;
+L013:   unsigned int l_column_count;
+L014:   unsigned int l_element_count = 0;
+L015: 
+L016:   /* init generated code object */
+L017:   libxsmm_generated_code l_generated_code;
+L018:   l_generated_code.generated_code = NULL;
+L019:   l_generated_code.buffer_size = 0;
+L020:   l_generated_code.code_size = 0;
+L021:   l_generated_code.code_type = 0;
+L022:   l_generated_code.last_error = 0;
+L023: 
+L024:   /* add signature to code string */
+L025:   if (i_is_csr == 3) {
+L026:     libxsmm_mmfunction_signature_asparse_reg( &l_generated_code, i_routine_name, i_xgemm_desc );
+L027:   } else {
+L028:     libxsmm_mmfunction_signature( &l_generated_code, i_routine_name, i_xgemm_desc );
+L029:   }
+L030: 
+L031:   /* check if generate to CSC */
+L032:   /* @TODO, this i_is_csr is very hacky.... change it in future */
+L033:   if ( (i_is_csr == 0) || (i_is_csr > 9) ) {
+L034:     /* read CSC file and construct CSC data structure */
+L035:     libxsmm_sparse_csc_reader( &l_generated_code, i_file_in, &l_row_idx, &l_column_idx, &l_values, &l_row_count, &l_column_count, &l_element_count );
+L036: 
+L037:     if (0 != l_row_idx && 0 != l_column_idx && 0 != l_values) {
+L038: #if !defined(NDEBUG)
+L039:       double *const l_tmp = (double*)malloc((size_t)l_row_count * l_column_count * sizeof(double));
+L040:       unsigned int l_n;
+L041:       unsigned int l_m;
+L042: 
+L043:       /* mute static analysis about garbage content */
+L044:       memset(l_tmp, 0, (size_t)l_row_count * l_column_count * sizeof(double));
+L045: 
+L046:       printf("CSC matrix data structure we just read:\n");
+L047:       printf("rows: %u, columns: %u, elements: %u\n", l_row_count, l_column_count, l_element_count);
+L048: 
+L049:       if (l_tmp == NULL) {
+L050:         fprintf(stderr, "LIBXSMM fatal error:Could allocate dense value array to test CSC data structure!\n");
+L051:         exit(-1);
+L052:       }
+L053: 
+L054:       for ( l_n = 0; l_n < (l_row_count * l_column_count); l_n++) {
+L055:         l_tmp[l_n] = 0.0;
+L056:       }
+L057: 
+L058:       for ( l_n = 0; l_n < l_row_count+1; l_n++) {
+L059:          printf("%u ", l_column_idx[l_n]);
+L060:       }
+L061:       printf("\n");
+L062:       for ( l_n = 0; l_n < l_element_count; l_n++) {
+L063:          printf("%u ", l_row_idx[l_n]);
+L064:       }
+L065:       printf("\n");
+L066:       for ( l_n = 0; l_n < l_element_count; l_n++) {
+L067:          printf("%f ", l_values[l_n]);
+L068:       }
+L069:       printf("\n");
+L070: 
+L071:       for ( l_n = 0; l_n < l_column_count; l_n++) {
+L072:         const unsigned int l_column_elems = l_column_idx[l_n+1] - l_column_idx[l_n];
+L073:         assert(l_column_idx[l_n+1] >= l_column_idx[l_n]);
+L074: 
+L075:         for ( l_m = 0; l_m < l_column_elems; l_m++) {
+L076:           l_tmp[(l_row_idx[l_column_idx[l_n] + l_m]*l_column_count) + l_n] = l_values[l_column_idx[l_n] + l_m];
+L077:         }
+L078:       }
+L079: 
+L080:       assert(0 != l_tmp);
+L081:       for ( l_n = 0; l_n < l_row_count; l_n++) {
+L082:         for ( l_m = 0; l_m < l_column_count; l_m++) {
+L083:           printf("%f ", l_tmp[(l_n * l_column_count) + l_m]);
+L084:         }
+L085:         printf("\n");
+L086:       }
+L087: 
+L088:       free( l_tmp );
+L089: #endif
+L090:       /* generate the actual kernel code for current description depending on the architecture */
+L091:       if (i_is_csr == 0) {
+L092:         libxsmm_generator_spgemm_csc_kernel( &l_generated_code, i_xgemm_desc, i_arch, l_row_idx, l_column_idx, l_values );
+L093:       } else if (i_is_csr == 10) {
+L094:         libxsmm_generator_spgemm_csc_soa_kernel( &l_generated_code, i_xgemm_desc, i_arch, l_row_idx, l_column_idx, l_values );
+L095:       } else {
+L096:         assert(0/*should not happen*/);
+L097:       }
+L098:     }
+L099:   } else {
+L100:     /* read CSR file and construct CSR data structure */
+L101:     libxsmm_sparse_csr_reader( &l_generated_code, i_file_in, &l_row_idx, &l_column_idx, &l_values, &l_row_count, &l_column_count, &l_element_count );
+L102: 
+L103:     if (0 != l_row_idx && 0 != l_column_idx && 0 != l_values) { /* libxsmm_sparse_*_reader may have deallocated l_values */
+L104: #if !defined(NDEBUG)
+L105:       double *const l_tmp = (double*)malloc((size_t)l_row_count * l_column_count * sizeof(double));
+L106:       unsigned int l_n;
+L107:       unsigned int l_m;
+L108: 
+L109:       /* mute static analysis about garbage content */
+L110:       memset(l_tmp, 0, (size_t)l_row_count * l_column_count * sizeof(double));
+L111: 
+L112:       printf("CSR matrix data structure we just read:\n");
+L113:       printf("rows: %u, columns: %u, elements: %u\n", l_row_count, l_column_count, l_element_count);
+L114: 
+L115:       if (l_tmp == NULL) {
+L116:         fprintf(stderr, "LIBXSMM fatal error:Could allocate dense value array to test CSR data structure!\n");
+L117:         exit(-1);
+L118:       }
+L119: 
+L120:       for ( l_n = 0; l_n < (l_row_count * l_column_count); l_n++) {
+L121:         l_tmp[l_n] = 0.0;
+L122:       }
+L123: 
+L124:       for ( l_n = 0; l_n < l_row_count+1; l_n++) {
+L125:          printf("%u ", l_row_idx[l_n]);
+L126:       }
+L127:       printf("\n");
+L128:       for ( l_n = 0; l_n < l_element_count; l_n++) {
+L129:          printf("%u ", l_column_idx[l_n]);
+L130:       }
+L131:       printf("\n");
+L132:       for ( l_n = 0; l_n < l_element_count; l_n++) {
+L133:          printf("%f ", l_values[l_n]);
+L134:       }
+L135:       printf("\n");
+L136: 
+L137:       for ( l_n = 0; l_n < l_row_count; l_n++) {
+L138:         const unsigned int l_row_elems = l_row_idx[l_n+1] - l_row_idx[l_n];
+L139:         assert(l_row_idx[l_n+1] >= l_row_idx[l_n]);
+L140: 
+L141:         for ( l_m = 0; l_m < l_row_elems; l_m++) {
+L142:           l_tmp[(l_n * l_column_count) + l_column_idx[l_row_idx[l_n] + l_m]] = l_values[l_row_idx[l_n] + l_m];
+L143:         }
+L144:       }
+L145: 
+L146:       assert(0 != l_tmp);
+L147:       for ( l_n = 0; l_n < l_row_count; l_n++) {
+L148:         for ( l_m = 0; l_m < l_column_count; l_m++) {
+L149:           printf("%f ", l_tmp[(l_n * l_column_count) + l_m]);
+L150:         }
+L151:         printf("\n");
+L152:       }
+L153: 
+L154:       free( l_tmp );
+L155: #endif
+L156:       if (i_is_csr == 1) {
+L157:         /* generate the actual kernel code for current description depending on the architecture */
+L158:         libxsmm_generator_spgemm_csr_kernel( &l_generated_code, i_xgemm_desc, i_arch, l_row_idx, l_column_idx, l_values );
+L159:       } else if (i_is_csr == 2) {
+L160:         /* generate the actual kernel code for current description depending on the architecture */
+L161:         libxsmm_generator_spgemm_csr_soa_kernel( &l_generated_code, i_xgemm_desc, i_arch, l_row_idx, l_column_idx, l_values );
+L162:       } else if (i_is_csr == 3) {
+L163:         /* generate the actual kernel code for current description depending on the architecture */
+L164:         libxsmm_generator_spgemm_csr_reg_kernel( &l_generated_code, i_xgemm_desc, i_arch, l_row_idx, l_column_idx, l_values );
+L165:       } else {
+L166:         assert(0/*should not happen*/);
+L167:       }
+L168:     }
+L169:   }
+L170: 
+L171:   /* close current function */
+L172:   libxsmm_close_function( &l_generated_code );
+L173: 
+L174:   /* free if not NULL */
+L175:   if ( l_row_idx != NULL ) {
+L176:     free( l_row_idx );
+L177:   }
+L178:   if ( l_column_idx != NULL ) {
+L179:     free( l_column_idx );
+L180:   }
+L181:   if ( l_values != NULL ) {
+L182:     free( l_values );
+L183:   }
+L184: 
+L185:   /* check for errors during code generation */
+L186:   if ( l_generated_code.last_error != 0 ) {
+L187:     LIBXSMM_HANDLE_ERROR_VERBOSE( &l_generated_code, l_generated_code.last_error );
+L188:     exit(-1);
+L189:   }
+L190: 
+L191:   /* append code to source file */
+L192:   if ( l_generated_code.generated_code != NULL ) {
+L193:     FILE *const l_file_handle = fopen( i_file_out, "a" );
+L194:     if ( l_file_handle != NULL ) {
+L195:       fputs( (const char*)l_generated_code.generated_code, l_file_handle );
+L196:       fclose( l_file_handle );
+L197:     } else {
+L198:       fprintf(stderr, "LIBXSMM ERROR: libxsmm_generator_spgemm could not write to into destination source file\n");
+L199:       exit(-1);
+L200:     }
+L201:   }
+L202: 
+L203:   /* free code memory */
+L204:   free( l_generated_code.generated_code );
+L205: }
+
+## Caller level 2
+
+### Caller function: /mnt/slicing/clones/libxsmm_151481489192/src/libxsmm_generator_gemm_driver.c::('func', 'original_main', 'int', False, ('int', 'char*'))
+
+L001: int main(int argc, char* argv []) {
+L002:   const libxsmm_gemm_descriptor* l_xgemm_desc = 0;
+L003:   int l_flags = LIBXSMM_GEMM_FLAGS('N', 'N');
+L004:   libxsmm_gemm_prefetch_type l_prefetch;
+L005:   libxsmm_descriptor_blob l_xgemm_blob;
+L006:   char* l_type;
+L007:   char* l_file_out;
+L008:   char* l_matrix_file_in;
+L009:   char* l_routine_name;
+L010:   char* l_arch;
+L011:   char* l_precision;
+L012:   int l_m = 0;
+L013:   int l_n = 0;
+L014:   int l_k = 0;
+L015:   int l_lda = 0;
+L016:   int l_ldb = 0;
+L017:   int l_ldc = 0;
+L018:   int l_aligned_a = 0;
+L019:   int l_aligned_c = 0;
+L020:   double l_alpha = 0;
+L021:   double l_beta = 0;
+L022:   int l_single_precision = 0;
+L023:   int l_is_csr = 0;
+L024: 
+L025:   /* check argument count for a valid range */
+L026:   if (argc != 17 && argc != 18) {
+L027:     print_help();
+L028:     return EXIT_FAILURE;
+L029:   }
+L030: 
+L031:   /* names of files and routines */
+L032:   l_type = argv[1];
+L033:   l_file_out = argv[2];
+L034:   l_routine_name = argv[3];
+L035: 
+L036:   /* xgemm sizes */
+L037:   l_m = atoi(argv[4]);
+L038:   l_n = atoi(argv[5]);
+L039:   l_k = atoi(argv[6]);
+L040:   l_lda = atoi(argv[7]);
+L041:   l_ldb = atoi(argv[8]);
+L042:   l_ldc = atoi(argv[9]);
+L043: 
+L044:   /* condense < 1 to 0 for lda and ldb */
+L045:   if ( l_lda < 1 )
+L046:     l_lda = 0;
+L047:   if ( l_ldb < 1 )
+L048:     l_ldb = 0;
+L049: 
+L050:   /* some sugar */
+L051:   l_alpha = atof(argv[10]);
+L052:   l_beta = atof(argv[11]);
+L053:   l_aligned_a = atoi(argv[12]);
+L054:   l_aligned_c = atoi(argv[13]);
+L055: 
+L056:   l_flags |= (0 != l_aligned_a ? LIBXSMM_GEMM_FLAG_ALIGN_A : 0);
+L057:   l_flags |= (0 != l_aligned_c ? LIBXSMM_GEMM_FLAG_ALIGN_C : 0);
+L058: 
+L059:   /* arch specific stuff */
+L060:   l_arch = argv[14];
+L061:   l_precision = argv[16];
+L062: 
+L063:   /* some initial parameters checks */
+L064:   /* check for sparse / dense only */
+L065:   if ( (strcmp(l_type, "sparse")         != 0) &&
+L066:        (strcmp(l_type, "sparse_csr")     != 0) &&
+L067:        (strcmp(l_type, "sparse_csr_reg") != 0) &&
+L068:        (strcmp(l_type, "sparse_csr_soa") != 0) &&
+L069:        (strcmp(l_type, "dense")          != 0) &&
+L070:        (strcmp(l_type, "dense_asm")      != 0) ) {
+L071:     print_help();
+L072:     return EXIT_FAILURE;
+L073:   }
+L074: 
+L075:   /* check for the right number of arguments depending on type */
+L076:   if ( ( (strcmp(l_type, "sparse") == 0) && (argc != 18) )         ||
+L077:        ( (strcmp(l_type, "sparse_csr") == 0) && (argc != 18) )     ||
+L078:        ( (strcmp(l_type, "sparse_csr_reg") == 0) && (argc != 18) ) ||
+L079:        ( (strcmp(l_type, "sparse_csr_soa") == 0) && (argc != 18) ) ||
+L080:        ( (strcmp(l_type, "dense")  == 0) && (argc != 17) )         ||
+L081:        ( (strcmp(l_type, "dense_asm")  == 0) && (argc != 17) ) ) {
+L082:     print_help();
+L083:     return EXIT_FAILURE;
+L084:   }
+L085: 
+L086:   /* set value of prefetch flag */
+L087:   if (strcmp("nopf", argv[15]) == 0) {
+L088:     l_prefetch = LIBXSMM_GEMM_PREFETCH_NONE;
+L089:   }
+L090:   else if (strcmp("pfsigonly", argv[15]) == 0) {
+L091:     l_prefetch = LIBXSMM_GEMM_PREFETCH_SIGONLY;
+L092:   }
+L093:   else if (strcmp("BL2viaC", argv[15]) == 0) {
+L094:     l_prefetch = LIBXSMM_GEMM_PREFETCH_BL2_VIA_C;
+L095:   }
+L096:   else if (strcmp("curAL2", argv[15]) == 0) {
+L097:     l_prefetch = LIBXSMM_GEMM_PREFETCH_AL2_AHEAD;
+L098:   }
+L099:   else if (strcmp("curAL2_BL2viaC", argv[15]) == 0) {
+L100:     l_prefetch = LIBXSMM_GEMM_PREFETCH_AL2BL2_VIA_C_AHEAD;
+L101:   }
+L102:   else if (strcmp("AL2", argv[15]) == 0) {
+L103:     l_prefetch = LIBXSMM_GEMM_PREFETCH_AL2;
+L104:   }
+L105:   else if (strcmp("AL2_BL2viaC", argv[15]) == 0) {
+L106:     l_prefetch = LIBXSMM_GEMM_PREFETCH_AL2BL2_VIA_C;
+L107:   }
+L108:   else if (strcmp("AL2jpst", argv[15]) == 0) {
+L109:     l_prefetch = LIBXSMM_GEMM_PREFETCH_AL2_JPST;
+L110:   }
+L111:   else if (strcmp("AL2jpst_BL2viaC", argv[15]) == 0) {
+L112:     l_prefetch = LIBXSMM_GEMM_PREFETCH_AL2BL2_VIA_C_JPST;
+L113:   }
+L114:   else if (strcmp("AL1", argv[15]) == 0) {
+L115:     l_prefetch = LIBXSMM_GEMM_PREFETCH_AL1;
+L116:   }
+L117:   else if (strcmp("BL1", argv[15]) == 0) {
+L118:     l_prefetch = LIBXSMM_GEMM_PREFETCH_BL1;
+L119:   }
+L120:   else if (strcmp("CL1", argv[15]) == 0) {
+L121:     l_prefetch = LIBXSMM_GEMM_PREFETCH_CL1;
+L122:   }
+L123:   else if (strcmp("AL1_BL1", argv[15]) == 0) {
+L124:     l_prefetch = LIBXSMM_GEMM_PREFETCH_AL1_BL1;
+L125:   }
+L126:   else if (strcmp("BL1_CL1", argv[15]) == 0) {
+L127:     l_prefetch = LIBXSMM_GEMM_PREFETCH_BL1_CL1;
+L128:   }
+L129:   else if (strcmp("AL1_CL1", argv[15]) == 0) {
+L130:     l_prefetch = LIBXSMM_GEMM_PREFETCH_AL1_CL1;
+L131:   }
+L132:   else if (strcmp("AL1_BL1_CL1", argv[15]) == 0) {
+L133:     l_prefetch = LIBXSMM_GEMM_PREFETCH_AL1_BL1_CL1;
+L134:   }
+L135:   else {
+L136:     print_help();
+L137:     return EXIT_FAILURE;
+L138:   }
+L139: 
+L140:   /* check value of arch flag */
+L141:   if ( (strcmp(l_arch, "wsm") != 0)    &&
+L142:        (strcmp(l_arch, "snb") != 0)    &&
+L143:        (strcmp(l_arch, "hsw") != 0)    &&
+L144:        (strcmp(l_arch, "knc") != 0)    &&
+L145:        (strcmp(l_arch, "knl") != 0)    &&
+L146:        (strcmp(l_arch, "knm") != 0)    &&
+L147:        (strcmp(l_arch, "skx") != 0)    &&
+L148:        (strcmp(l_arch, "noarch") != 0) ) {
+L149:     print_help();
+L150:     return EXIT_FAILURE;
+L151:   }
+L152: 
+L153:   /* check and evaluate precision flag */
+L154:   if ( strcmp(l_precision, "SP") == 0 ) {
+L155:     l_single_precision = 1;
+L156:   } else if ( strcmp(l_precision, "DP") == 0 ) {
+L157:     l_single_precision = 0;
+L158:   } else if ( strcmp(l_precision, "I16") == 0 ) {
+L159:     l_single_precision = 2;
+L160:   } else {
+L161:     print_help();
+L162:     return EXIT_FAILURE;
+L163:   }
+L164: 
+L165:   /* check alpha */
+L166:   if ((l_alpha < -1 || -1 < l_alpha) && (l_alpha < 1 || 1 < l_alpha)) {
+L167:     print_help();
+L168:     return EXIT_FAILURE;
+L169:   }
+L170: 
+L171:   /* check beta */
+L172:   if ((l_beta < 0 || 0 < l_beta) && (l_beta < 1 || 1 < l_beta)) {
+L173:     print_help();
+L174:     return EXIT_FAILURE;
+L175:   }
+L176: 
+L177:   switch (l_single_precision) {
+L178:     case 0: {
+L179:       l_xgemm_desc = libxsmm_gemm_descriptor_dinit(&l_xgemm_blob, LIBXSMM_GEMM_PRECISION_F64,
+L180:         l_m, l_n, l_k, l_lda, l_ldb, l_ldc, l_alpha, l_beta, l_flags, l_prefetch);
+L181:     } break;
+L182:     case 1: {
+L183:       l_xgemm_desc = libxsmm_gemm_descriptor_dinit(&l_xgemm_blob, LIBXSMM_GEMM_PRECISION_F32,
+L184:         l_m, l_n, l_k, l_lda, l_ldb, l_ldc, l_alpha, l_beta, l_flags, l_prefetch);
+L185:     } break;
+L186:     case 2: {
+L187:       l_xgemm_desc = libxsmm_gemm_descriptor_dinit(&l_xgemm_blob, LIBXSMM_GEMM_PRECISION_I16,
+L188:         l_m, l_n, l_k, l_lda, l_ldb, l_ldc, l_alpha, l_beta, l_flags, l_prefetch);
+L189:     } break;
+L190:     default: {
+L191:       print_help();
+L192:       return EXIT_FAILURE;
+L193:     }
+L194:   }
+L195: 
+L196:   if (NULL == l_xgemm_desc) {
+L197:     print_help();
+L198:     return EXIT_FAILURE;
+L199:   }
+L200: 
+L201:   if ( strcmp(l_type, "sparse") == 0 || strcmp(l_type, "sparse_csr") == 0 ||
+L202:        strcmp(l_type, "sparse_csr_reg") == 0 || strcmp(l_type, "sparse_csr_soa") == 0 ) {
+L203:     /* read additional parameter for CSC/CSR description */
+L204:     l_matrix_file_in = argv[17];
+L205: 
+L206:     /* some more restrictive checks are needed in case of sparse */
+L207:     if ( (l_alpha < 1) || (1 < l_alpha) ) {
+L208:       print_help();
+L209:       return EXIT_FAILURE;
+L210:     }
+L211: 
+L212:     if (l_lda < 1 && l_ldb < 1) {
+L213:       print_help();
+L214:       return EXIT_FAILURE;
+L215:     }
+L216: 
+L217:     if (l_ldc < 1) {
+L218:       print_help();
+L219:       return EXIT_FAILURE;
+L220:     }
+L221: 
+L222:     if ( l_single_precision > 1 ) {
+L223:       print_help();
+L224:       return EXIT_FAILURE;
+L225:     }
+L226: 
+L227:     if ( strcmp(l_type, "sparse_csr") == 0 ) {
+L228:       l_is_csr = 1;
+L229:     }
+L230:     if ( strcmp(l_type, "sparse_csr_soa") == 0 ) {
+L231:       l_is_csr = 2;
+L232:     }
+L233:     if ( strcmp(l_type, "sparse_csr_reg") == 0 ) {
+L234:       l_is_csr = 3;
+L235:     }
+L236: 
+L237:     libxsmm_generator_spgemm( l_file_out, l_routine_name, l_xgemm_desc, l_arch, l_matrix_file_in, l_is_csr );
+L238:   }
+L239: 
+L240:   if ( (strcmp(l_type, "dense")     == 0) ||
+L241:        (strcmp(l_type, "dense_asm") == 0) ) {
+L242:     if (l_lda < 1 || l_ldb < 1 || l_ldc < 1) {
+L243:       print_help();
+L244:       return EXIT_FAILURE;
+L245:     }
+L246: 
+L247:     if ( strcmp(l_type, "dense")  == 0 ) {
+L248:       libxsmm_generator_gemm_inlineasm( l_file_out, l_routine_name, l_xgemm_desc, l_arch );
+L249:     } else {
+L250:       libxsmm_generator_gemm_directasm( l_file_out, l_routine_name, l_xgemm_desc, l_arch );
+L251:     }
+L252:   }
+L253: 
+L254:   return EXIT_SUCCESS;
+L255: }

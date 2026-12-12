@@ -1,0 +1,24 @@
+{
+  "label": "TP",
+  "reason": "The function FSEv05_buildDTable writes to tableDecode[highThreshold--] without any guard preventing underflow of highThreshold. The normalizedCounter, maxSymbolValue, and tableLog come from attacker-controlled compressed data. By setting tableLog to a small value (e.g., 0) while including many -1 entries in normalizedCounter, an attacker can cause highThreshold to wrap below zero, resulting in an out-of-bounds write. This leads to a possible crash (SEGV) or memory corruption.",
+  "evidence": [
+    {
+      "file": "/home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v05.c",
+      "lines": "L14-L15",
+      "role": "dangerous_source",
+      "note": "FSEv05_readNCount reads attacker-controlled input (cSrc) into counting, maxSymbolValue, tableLog; these flow into FSEv05_buildDTable."
+    },
+    {
+      "file": "/home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v05.c",
+      "lines": "L20",
+      "role": "taint_propagator",
+      "note": "Call to FSEv05_buildDTable passes the tainted counting, maxSymbolValue, and tableLog."
+    },
+    {
+      "file": "/home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v05.c",
+      "lines": "L25",
+      "role": "dangerous_sink",
+      "note": "Write to tableDecode[highThreshold--].symbol; highThreshold may underflow if more -1 symbols exist than allowed by tableSize, causing an out-of-bounds access."
+    }
+  ]
+}

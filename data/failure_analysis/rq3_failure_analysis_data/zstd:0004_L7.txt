@@ -1,0 +1,916 @@
+### SAST finding
+Warning type: SEGV, Unknown
+Warning code line:             tableDecode[highThreshold--].symbol = (FSE_FUNCTION_TYPE)s;
+
+### Function containing the warning line
+// Enclosing function body 1
+L01: static size_t FSE_buildDTable(FSE_DTable* dt, const short* normalizedCounter, unsigned maxSymbolValue, unsigned tableLog)
+L02: {
+L03:     FSE_DTableHeader DTableH;
+L04:     void* const tdPtr = dt+1;   /* because dt is unsigned, 32-bits aligned on 32-bits */
+L05:     FSE_DECODE_TYPE* const tableDecode = (FSE_DECODE_TYPE*) (tdPtr);
+L06:     const U32 tableSize = 1 << tableLog;
+L07:     const U32 tableMask = tableSize-1;
+L08:     const U32 step = FSE_tableStep(tableSize);
+L09:     U16 symbolNext[FSE_MAX_SYMBOL_VALUE+1];
+L10:     U32 position = 0;
+L11:     U32 highThreshold = tableSize-1;
+L12:     const S16 largeLimit= (S16)(1 << (tableLog-1));
+L13:     U32 noLarge = 1;
+L14:     U32 s;
+L15: 
+L16:     /* Sanity Checks */
+L17:     if (maxSymbolValue > FSE_MAX_SYMBOL_VALUE) return ERROR(maxSymbolValue_tooLarge);
+L18:     if (tableLog > FSE_MAX_TABLELOG) return ERROR(tableLog_tooLarge);
+L19: 
+L20:     /* Init, lay down lowprob symbols */
+L21:     memset(tableDecode, 0, sizeof(FSE_DECODE_TYPE) * (maxSymbolValue+1) );   /* useless init, but keep static analyzer happy, and we don't need to performance optimize legacy decoders */
+L22:     DTableH.tableLog = (U16)tableLog;
+L23:     for (s=0; s<=maxSymbolValue; s++)
+L24:     {
+L25:         if (normalizedCounter[s]==-1)
+L26:         {
+L27:             tableDecode[highThreshold--].symbol = (FSE_FUNCTION_TYPE)s;
+L28:             symbolNext[s] = 1;
+L29:         }
+L30:         else
+L31:         {
+L32:             if (normalizedCounter[s] >= largeLimit) noLarge=0;
+L33:             symbolNext[s] = normalizedCounter[s];
+L34:         }
+L35:     }
+L36: 
+L37:     /* Spread symbols */
+L38:     for (s=0; s<=maxSymbolValue; s++)
+L39:     {
+L40:         int i;
+L41:         for (i=0; i<normalizedCounter[s]; i++)
+L42:         {
+L43:             tableDecode[position].symbol = (FSE_FUNCTION_TYPE)s;
+L44:             position = (position + step) & tableMask;
+L45:             while (position > highThreshold) position = (position + step) & tableMask;   /* lowprob area */
+L46:         }
+L47:     }
+L48: 
+L49:     if (position!=0) return ERROR(GENERIC);   /* position must reach all cells once, otherwise normalizedCounter is incorrect */
+L50: 
+L51:     /* Build Decoding table */
+L52:     {
+L53:         U32 i;
+L54:         for (i=0; i<tableSize; i++)
+L55:         {
+L56:             FSE_FUNCTION_TYPE symbol = (FSE_FUNCTION_TYPE)(tableDecode[i].symbol);
+L57:             U16 nextState = symbolNext[symbol]++;
+L58:             tableDecode[i].nbBits = (BYTE) (tableLog - BIT_highbit32 ((U32)nextState) );
+L59:             tableDecode[i].newState = (U16) ( (nextState << tableDecode[i].nbBits) - tableSize);
+L60:         }
+L61:     }
+L62: 
+L63:     DTableH.fastMode = (U16)noLarge;
+L64:     memcpy(dt, &DTableH, sizeof(DTableH));
+L65:     return 0;
+L66: }
+
+### Caller Context
+## Caller level 1
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v04.c::('func', 'FSE_decompress', 'size_t', True, ('void*', 'size_t', 'constvoid*', 'size_t'))
+
+L01: static size_t FSE_decompress(void* dst, size_t maxDstSize, const void* cSrc, size_t cSrcSize)
+L02: {
+L03:     const BYTE* const istart = (const BYTE*)cSrc;
+L04:     const BYTE* ip = istart;
+L05:     short counting[FSE_MAX_SYMBOL_VALUE+1];
+L06:     DTable_max_t dt;   /* Static analyzer seems unable to understand this table will be properly initialized later */
+L07:     unsigned tableLog;
+L08:     unsigned maxSymbolValue = FSE_MAX_SYMBOL_VALUE;
+L09:     size_t errorCode;
+L10: 
+L11:     if (cSrcSize<2) return ERROR(srcSize_wrong);   /* too small input size */
+L12: 
+L13:     /* normal FSE decoding mode */
+L14:     errorCode = FSE_readNCount (counting, &maxSymbolValue, &tableLog, istart, cSrcSize);
+L15:     if (FSE_isError(errorCode)) return errorCode;
+L16:     if (errorCode >= cSrcSize) return ERROR(srcSize_wrong);   /* too small input size */
+L17:     ip += errorCode;
+L18:     cSrcSize -= errorCode;
+L19: 
+L20:     errorCode = FSE_buildDTable (dt, counting, maxSymbolValue, tableLog);
+L21:     if (FSE_isError(errorCode)) return errorCode;
+L22: 
+L23:     /* always return, even if it is an error code */
+L24:     return FSE_decompress_usingDTable (dst, maxDstSize, ip, cSrcSize, dt);
+L25: }
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v04.c::('func', 'ZSTD_decodeSeqHeaders', 'size_t', True, ('int*', 'constBYTE**', 'size_t*', 'FSE_DTable*', 'FSE_DTable*', 'FSE_DTable*', 'constvoid*', 'size_t'))
+
+L001: static size_t ZSTD_decodeSeqHeaders(int* nbSeq, const BYTE** dumpsPtr, size_t* dumpsLengthPtr,
+L002:                          FSE_DTable* DTableLL, FSE_DTable* DTableML, FSE_DTable* DTableOffb,
+L003:                          const void* src, size_t srcSize)
+L004: {
+L005:     const BYTE* const istart = (const BYTE* const)src;
+L006:     const BYTE* ip = istart;
+L007:     const BYTE* const iend = istart + srcSize;
+L008:     U32 LLtype, Offtype, MLtype;
+L009:     U32 LLlog, Offlog, MLlog;
+L010:     size_t dumpsLength;
+L011: 
+L012:     /* check */
+L013:     if (srcSize < 5) return ERROR(srcSize_wrong);
+L014: 
+L015:     /* SeqHead */
+L016:     *nbSeq = MEM_readLE16(ip); ip+=2;
+L017:     LLtype  = *ip >> 6;
+L018:     Offtype = (*ip >> 4) & 3;
+L019:     MLtype  = (*ip >> 2) & 3;
+L020:     if (*ip & 2)
+L021:     {
+L022:         dumpsLength  = ip[2];
+L023:         dumpsLength += ip[1] << 8;
+L024:         ip += 3;
+L025:     }
+L026:     else
+L027:     {
+L028:         dumpsLength  = ip[1];
+L029:         dumpsLength += (ip[0] & 1) << 8;
+L030:         ip += 2;
+L031:     }
+L032:     *dumpsPtr = ip;
+L033:     ip += dumpsLength;
+L034:     *dumpsLengthPtr = dumpsLength;
+L035: 
+L036:     /* check */
+L037:     if (ip > iend-3) return ERROR(srcSize_wrong); /* min : all 3 are "raw", hence no header, but at least xxLog bits per type */
+L038: 
+L039:     /* sequences */
+L040:     {
+L041:         S16 norm[MaxML+1];    /* assumption : MaxML >= MaxLL >= MaxOff */
+L042:         size_t headerSize;
+L043: 
+L044:         /* Build DTables */
+L045:         switch(LLtype)
+L046:         {
+L047:         case bt_rle :
+L048:             LLlog = 0;
+L049:             FSE_buildDTable_rle(DTableLL, *ip++); break;
+L050:         case bt_raw :
+L051:             LLlog = LLbits;
+L052:             FSE_buildDTable_raw(DTableLL, LLbits); break;
+L053:         default :
+L054:             {   U32 max = MaxLL;
+L055:                 headerSize = FSE_readNCount(norm, &max, &LLlog, ip, iend-ip);
+L056:                 if (FSE_isError(headerSize)) return ERROR(GENERIC);
+L057:                 if (LLlog > LLFSELog) return ERROR(corruption_detected);
+L058:                 ip += headerSize;
+L059:                 FSE_buildDTable(DTableLL, norm, max, LLlog);
+L060:         }   }
+L061: 
+L062:         switch(Offtype)
+L063:         {
+L064:         case bt_rle :
+L065:             Offlog = 0;
+L066:             if (ip > iend-2) return ERROR(srcSize_wrong);   /* min : "raw", hence no header, but at least xxLog bits */
+L067:             FSE_buildDTable_rle(DTableOffb, *ip++ & MaxOff); /* if *ip > MaxOff, data is corrupted */
+L068:             break;
+L069:         case bt_raw :
+L070:             Offlog = Offbits;
+L071:             FSE_buildDTable_raw(DTableOffb, Offbits); break;
+L072:         default :
+L073:             {   U32 max = MaxOff;
+L074:                 headerSize = FSE_readNCount(norm, &max, &Offlog, ip, iend-ip);
+L075:                 if (FSE_isError(headerSize)) return ERROR(GENERIC);
+L076:                 if (Offlog > OffFSELog) return ERROR(corruption_detected);
+L077:                 ip += headerSize;
+L078:                 FSE_buildDTable(DTableOffb, norm, max, Offlog);
+L079:         }   }
+L080: 
+L081:         switch(MLtype)
+L082:         {
+L083:         case bt_rle :
+L084:             MLlog = 0;
+L085:             if (ip > iend-2) return ERROR(srcSize_wrong); /* min : "raw", hence no header, but at least xxLog bits */
+L086:             FSE_buildDTable_rle(DTableML, *ip++); break;
+L087:         case bt_raw :
+L088:             MLlog = MLbits;
+L089:             FSE_buildDTable_raw(DTableML, MLbits); break;
+L090:         default :
+L091:             {   U32 max = MaxML;
+L092:                 headerSize = FSE_readNCount(norm, &max, &MLlog, ip, iend-ip);
+L093:                 if (FSE_isError(headerSize)) return ERROR(GENERIC);
+L094:                 if (MLlog > MLFSELog) return ERROR(corruption_detected);
+L095:                 ip += headerSize;
+L096:                 FSE_buildDTable(DTableML, norm, max, MLlog);
+L097:     }   }   }
+L098: 
+L099:     return ip-istart;
+L100: }
+
+## Caller level 2
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v04.c::('func', 'HUF_readStats', 'size_t', True, ('BYTE*', 'size_t', 'U32*', 'U32*', 'U32*', 'constvoid*', 'size_t'))
+
+L01: static size_t HUF_readStats(BYTE* huffWeight, size_t hwSize, U32* rankStats,
+L02:                             U32* nbSymbolsPtr, U32* tableLogPtr,
+L03:                             const void* src, size_t srcSize)
+L04: {
+L05:     U32 weightTotal;
+L06:     U32 tableLog;
+L07:     const BYTE* ip = (const BYTE*) src;
+L08:     size_t iSize;
+L09:     size_t oSize;
+L10:     U32 n;
+L11: 
+L12:     if (!srcSize) return ERROR(srcSize_wrong);
+L13:     iSize = ip[0];
+L14:     //memset(huffWeight, 0, hwSize);   /* is not necessary, even though some analyzer complain ... */
+L15: 
+L16:     if (iSize >= 128)  /* special header */
+L17:     {
+L18:         if (iSize >= (242))   /* RLE */
+L19:         {
+L20:             static int l[14] = { 1, 2, 3, 4, 7, 8, 15, 16, 31, 32, 63, 64, 127, 128 };
+L21:             oSize = l[iSize-242];
+L22:             memset(huffWeight, 1, hwSize);
+L23:             iSize = 0;
+L24:         }
+L25:         else   /* Incompressible */
+L26:         {
+L27:             oSize = iSize - 127;
+L28:             iSize = ((oSize+1)/2);
+L29:             if (iSize+1 > srcSize) return ERROR(srcSize_wrong);
+L30:             if (oSize >= hwSize) return ERROR(corruption_detected);
+L31:             ip += 1;
+L32:             for (n=0; n<oSize; n+=2)
+L33:             {
+L34:                 huffWeight[n]   = ip[n/2] >> 4;
+L35:                 huffWeight[n+1] = ip[n/2] & 15;
+L36:             }
+L37:         }
+L38:     }
+L39:     else  /* header compressed with FSE (normal case) */
+L40:     {
+L41:         if (iSize+1 > srcSize) return ERROR(srcSize_wrong);
+L42:         oSize = FSE_decompress(huffWeight, hwSize-1, ip+1, iSize);   /* max (hwSize-1) values decoded, as last one is implied */
+L43:         if (FSE_isError(oSize)) return oSize;
+L44:     }
+L45: 
+L46:     /* collect weight stats */
+L47:     memset(rankStats, 0, (HUF_ABSOLUTEMAX_TABLELOG + 1) * sizeof(U32));
+L48:     weightTotal = 0;
+L49:     for (n=0; n<oSize; n++)
+L50:     {
+L51:         if (huffWeight[n] >= HUF_ABSOLUTEMAX_TABLELOG) return ERROR(corruption_detected);
+L52:         rankStats[huffWeight[n]]++;
+L53:         weightTotal += (1 << huffWeight[n]) >> 1;
+L54:     }
+L55:     if (weightTotal == 0) return ERROR(corruption_detected);
+L56: 
+L57:     /* get last non-null symbol weight (implied, total must be 2^n) */
+L58:     tableLog = BIT_highbit32(weightTotal) + 1;
+L59:     if (tableLog > HUF_ABSOLUTEMAX_TABLELOG) return ERROR(corruption_detected);
+L60:     {
+L61:         U32 total = 1 << tableLog;
+L62:         U32 rest = total - weightTotal;
+L63:         U32 verif = 1 << BIT_highbit32(rest);
+L64:         U32 lastWeight = BIT_highbit32(rest) + 1;
+L65:         if (verif != rest) return ERROR(corruption_detected);    /* last value must be a clean power of 2 */
+L66:         huffWeight[oSize] = (BYTE)lastWeight;
+L67:         rankStats[lastWeight]++;
+L68:     }
+L69: 
+L70:     /* check tree construction validity */
+L71:     if ((rankStats[1] < 2) || (rankStats[1] & 1)) return ERROR(corruption_detected);   /* by construction : at least 2 elts of rank 1, must be even */
+L72: 
+L73:     /* results */
+L74:     *nbSymbolsPtr = (U32)(oSize+1);
+L75:     *tableLogPtr = tableLog;
+L76:     return iSize+1;
+L77: }
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v04.c::('func', 'ZSTD_decompressSequences', 'size_t', True, ('ZSTD_DCtx*', 'void*', 'size_t', 'constvoid*', 'size_t'))
+
+L01: static size_t ZSTD_decompressSequences(
+L02:                                ZSTD_DCtx* dctx,
+L03:                                void* dst, size_t maxDstSize,
+L04:                          const void* seqStart, size_t seqSize)
+L05: {
+L06:     const BYTE* ip = (const BYTE*)seqStart;
+L07:     const BYTE* const iend = ip + seqSize;
+L08:     BYTE* const ostart = (BYTE* const)dst;
+L09:     BYTE* op = ostart;
+L10:     BYTE* const oend = ostart + maxDstSize;
+L11:     size_t errorCode, dumpsLength;
+L12:     const BYTE* litPtr = dctx->litPtr;
+L13:     const BYTE* const litEnd = litPtr + dctx->litSize;
+L14:     int nbSeq;
+L15:     const BYTE* dumps;
+L16:     U32* DTableLL = dctx->LLTable;
+L17:     U32* DTableML = dctx->MLTable;
+L18:     U32* DTableOffb = dctx->OffTable;
+L19:     const BYTE* const base = (const BYTE*) (dctx->base);
+L20:     const BYTE* const vBase = (const BYTE*) (dctx->vBase);
+L21:     const BYTE* const dictEnd = (const BYTE*) (dctx->dictEnd);
+L22: 
+L23:     /* Build Decoding Tables */
+L24:     errorCode = ZSTD_decodeSeqHeaders(&nbSeq, &dumps, &dumpsLength,
+L25:                                       DTableLL, DTableML, DTableOffb,
+L26:                                       ip, iend-ip);
+L27:     if (ZSTD_isError(errorCode)) return errorCode;
+L28:     ip += errorCode;
+L29: 
+L30:     /* Regen sequences */
+L31:     {
+L32:         seq_t sequence;
+L33:         seqState_t seqState;
+L34: 
+L35:         memset(&sequence, 0, sizeof(sequence));
+L36:         sequence.offset = 4;
+L37:         seqState.dumps = dumps;
+L38:         seqState.dumpsEnd = dumps + dumpsLength;
+L39:         seqState.prevOffset = 4;
+L40:         errorCode = BIT_initDStream(&(seqState.DStream), ip, iend-ip);
+L41:         if (ERR_isError(errorCode)) return ERROR(corruption_detected);
+L42:         FSE_initDState(&(seqState.stateLL), &(seqState.DStream), DTableLL);
+L43:         FSE_initDState(&(seqState.stateOffb), &(seqState.DStream), DTableOffb);
+L44:         FSE_initDState(&(seqState.stateML), &(seqState.DStream), DTableML);
+L45: 
+L46:         for ( ; (BIT_reloadDStream(&(seqState.DStream)) <= BIT_DStream_completed) && nbSeq ; )
+L47:         {
+L48:             size_t oneSeqSize;
+L49:             nbSeq--;
+L50:             ZSTD_decodeSequence(&sequence, &seqState);
+L51:             oneSeqSize = ZSTD_execSequence(op, oend, sequence, &litPtr, litEnd, base, vBase, dictEnd);
+L52:             if (ZSTD_isError(oneSeqSize)) return oneSeqSize;
+L53:             op += oneSeqSize;
+L54:         }
+L55: 
+L56:         /* check if reached exact end */
+L57:         if ( !BIT_endOfDStream(&(seqState.DStream)) ) return ERROR(corruption_detected);   /* DStream should be entirely and exactly consumed; otherwise data is corrupted */
+L58: 
+L59:         /* last literal segment */
+L60:         {
+L61:             size_t lastLLSize = litEnd - litPtr;
+L62:             if (litPtr > litEnd) return ERROR(corruption_detected);
+L63:             if (op+lastLLSize > oend) return ERROR(dstSize_tooSmall);
+L64:             if (op != litPtr) memcpy(op, litPtr, lastLLSize);
+L65:             op += lastLLSize;
+L66:         }
+L67:     }
+L68: 
+L69:     return op-ostart;
+L70: }
+
+## Caller level 3
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v04.c::('func', 'HUF_readDTableX2', 'size_t', True, ('U16*', 'constvoid*', 'size_t'))
+
+L01: static size_t HUF_readDTableX2 (U16* DTable, const void* src, size_t srcSize)
+L02: {
+L03:     BYTE huffWeight[HUF_MAX_SYMBOL_VALUE + 1];
+L04:     U32 rankVal[HUF_ABSOLUTEMAX_TABLELOG + 1];   /* large enough for values from 0 to 16 */
+L05:     U32 tableLog = 0;
+L06:     size_t iSize;
+L07:     U32 nbSymbols = 0;
+L08:     U32 n;
+L09:     U32 nextRankStart;
+L10:     void* const dtPtr = DTable + 1;
+L11:     HUF_DEltX2* const dt = (HUF_DEltX2*)dtPtr;
+L12: 
+L13:     HUF_STATIC_ASSERT(sizeof(HUF_DEltX2) == sizeof(U16));   /* if compilation fails here, assertion is false */
+L14:     //memset(huffWeight, 0, sizeof(huffWeight));   /* is not necessary, even though some analyzer complain ... */
+L15: 
+L16:     iSize = HUF_readStats(huffWeight, HUF_MAX_SYMBOL_VALUE + 1, rankVal, &nbSymbols, &tableLog, src, srcSize);
+L17:     if (HUF_isError(iSize)) return iSize;
+L18: 
+L19:     /* check result */
+L20:     if (tableLog > DTable[0]) return ERROR(tableLog_tooLarge);   /* DTable is too small */
+L21:     DTable[0] = (U16)tableLog;   /* maybe should separate sizeof DTable, as allocated, from used size of DTable, in case of DTable re-use */
+L22: 
+L23:     /* Prepare ranks */
+L24:     nextRankStart = 0;
+L25:     for (n=1; n<=tableLog; n++)
+L26:     {
+L27:         U32 current = nextRankStart;
+L28:         nextRankStart += (rankVal[n] << (n-1));
+L29:         rankVal[n] = current;
+L30:     }
+L31: 
+L32:     /* fill DTable */
+L33:     for (n=0; n<nbSymbols; n++)
+L34:     {
+L35:         const U32 w = huffWeight[n];
+L36:         const U32 length = (1 << w) >> 1;
+L37:         U32 i;
+L38:         HUF_DEltX2 D;
+L39:         D.byte = (BYTE)n; D.nbBits = (BYTE)(tableLog + 1 - w);
+L40:         for (i = rankVal[w]; i < rankVal[w] + length; i++)
+L41:             dt[i] = D;
+L42:         rankVal[w] += length;
+L43:     }
+L44: 
+L45:     return iSize;
+L46: }
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v04.c::('func', 'HUF_readDTableX4', 'size_t', True, ('U32*', 'constvoid*', 'size_t'))
+
+L01: static size_t HUF_readDTableX4 (U32* DTable, const void* src, size_t srcSize)
+L02: {
+L03:     BYTE weightList[HUF_MAX_SYMBOL_VALUE + 1];
+L04:     sortedSymbol_t sortedSymbol[HUF_MAX_SYMBOL_VALUE + 1];
+L05:     U32 rankStats[HUF_ABSOLUTEMAX_TABLELOG + 1] = { 0 };
+L06:     U32 rankStart0[HUF_ABSOLUTEMAX_TABLELOG + 2] = { 0 };
+L07:     U32* const rankStart = rankStart0+1;
+L08:     rankVal_t rankVal;
+L09:     U32 tableLog, maxW, sizeOfSort, nbSymbols;
+L10:     const U32 memLog = DTable[0];
+L11:     size_t iSize;
+L12:     void* dtPtr = DTable;
+L13:     HUF_DEltX4* const dt = ((HUF_DEltX4*)dtPtr) + 1;
+L14: 
+L15:     HUF_STATIC_ASSERT(sizeof(HUF_DEltX4) == sizeof(U32));   /* if compilation fails here, assertion is false */
+L16:     if (memLog > HUF_ABSOLUTEMAX_TABLELOG) return ERROR(tableLog_tooLarge);
+L17:     //memset(weightList, 0, sizeof(weightList));   /* is not necessary, even though some analyzer complain ... */
+L18: 
+L19:     iSize = HUF_readStats(weightList, HUF_MAX_SYMBOL_VALUE + 1, rankStats, &nbSymbols, &tableLog, src, srcSize);
+L20:     if (HUF_isError(iSize)) return iSize;
+L21: 
+L22:     /* check result */
+L23:     if (tableLog > memLog) return ERROR(tableLog_tooLarge);   /* DTable can't fit code depth */
+L24: 
+L25:     /* find maxWeight */
+L26:     for (maxW = tableLog; rankStats[maxW]==0; maxW--)
+L27:         { if (!maxW) return ERROR(GENERIC); }  /* necessarily finds a solution before maxW==0 */
+L28: 
+L29:     /* Get start index of each weight */
+L30:     {
+L31:         U32 w, nextRankStart = 0;
+L32:         for (w=1; w<=maxW; w++)
+L33:         {
+L34:             U32 current = nextRankStart;
+L35:             nextRankStart += rankStats[w];
+L36:             rankStart[w] = current;
+L37:         }
+L38:         rankStart[0] = nextRankStart;   /* put all 0w symbols at the end of sorted list*/
+L39:         sizeOfSort = nextRankStart;
+L40:     }
+L41: 
+L42:     /* sort symbols by weight */
+L43:     {
+L44:         U32 s;
+L45:         for (s=0; s<nbSymbols; s++)
+L46:         {
+L47:             U32 w = weightList[s];
+L48:             U32 r = rankStart[w]++;
+L49:             sortedSymbol[r].symbol = (BYTE)s;
+L50:             sortedSymbol[r].weight = (BYTE)w;
+L51:         }
+L52:         rankStart[0] = 0;   /* forget 0w symbols; this is beginning of weight(1) */
+L53:     }
+L54: 
+L55:     /* Build rankVal */
+L56:     {
+L57:         const U32 minBits = tableLog+1 - maxW;
+L58:         U32 nextRankVal = 0;
+L59:         U32 w, consumed;
+L60:         const int rescale = (memLog-tableLog) - 1;   /* tableLog <= memLog */
+L61:         U32* rankVal0 = rankVal[0];
+L62:         for (w=1; w<=maxW; w++)
+L63:         {
+L64:             U32 current = nextRankVal;
+L65:             nextRankVal += rankStats[w] << (w+rescale);
+L66:             rankVal0[w] = current;
+L67:         }
+L68:         for (consumed = minBits; consumed <= memLog - minBits; consumed++)
+L69:         {
+L70:             U32* rankValPtr = rankVal[consumed];
+L71:             for (w = 1; w <= maxW; w++)
+L72:             {
+L73:                 rankValPtr[w] = rankVal0[w] >> consumed;
+L74:             }
+L75:         }
+L76:     }
+L77: 
+L78:     HUF_fillDTableX4(dt, memLog,
+L79:                    sortedSymbol, sizeOfSort,
+L80:                    rankStart0, rankVal, maxW,
+L81:                    tableLog+1);
+L82: 
+L83:     return iSize;
+L84: }
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v04.c::('func', 'ZSTD_decompressBlock_internal', 'size_t', True, ('ZSTD_DCtx*', 'void*', 'size_t', 'constvoid*', 'size_t'))
+
+L01: static size_t ZSTD_decompressBlock_internal(ZSTD_DCtx* dctx,
+L02:                             void* dst, size_t maxDstSize,
+L03:                       const void* src, size_t srcSize)
+L04: {
+L05:     /* blockType == blockCompressed */
+L06:     const BYTE* ip = (const BYTE*)src;
+L07: 
+L08:     /* Decode literals sub-block */
+L09:     size_t litCSize = ZSTD_decodeLiteralsBlock(dctx, src, srcSize);
+L10:     if (ZSTD_isError(litCSize)) return litCSize;
+L11:     ip += litCSize;
+L12:     srcSize -= litCSize;
+L13: 
+L14:     return ZSTD_decompressSequences(dctx, dst, maxDstSize, ip, srcSize);
+L15: }
+
+## Caller level 4
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v04.c::('func', 'HUF_decompress4X2', 'size_t', True, ('void*', 'size_t', 'constvoid*', 'size_t'))
+
+L01: static size_t HUF_decompress4X2 (void* dst, size_t dstSize, const void* cSrc, size_t cSrcSize)
+L02: {
+L03:     HUF_CREATE_STATIC_DTABLEX2(DTable, HUF_MAX_TABLELOG);
+L04:     const BYTE* ip = (const BYTE*) cSrc;
+L05:     size_t errorCode;
+L06: 
+L07:     errorCode = HUF_readDTableX2 (DTable, cSrc, cSrcSize);
+L08:     if (HUF_isError(errorCode)) return errorCode;
+L09:     if (errorCode >= cSrcSize) return ERROR(srcSize_wrong);
+L10:     ip += errorCode;
+L11:     cSrcSize -= errorCode;
+L12: 
+L13:     return HUF_decompress4X2_usingDTable (dst, dstSize, ip, cSrcSize, DTable);
+L14: }
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v04.c::('func', 'HUF_decompress4X4', 'size_t', True, ('void*', 'size_t', 'constvoid*', 'size_t'))
+
+L01: static size_t HUF_decompress4X4 (void* dst, size_t dstSize, const void* cSrc, size_t cSrcSize)
+L02: {
+L03:     HUF_CREATE_STATIC_DTABLEX4(DTable, HUF_MAX_TABLELOG);
+L04:     const BYTE* ip = (const BYTE*) cSrc;
+L05: 
+L06:     size_t hSize = HUF_readDTableX4 (DTable, cSrc, cSrcSize);
+L07:     if (HUF_isError(hSize)) return hSize;
+L08:     if (hSize >= cSrcSize) return ERROR(srcSize_wrong);
+L09:     ip += hSize;
+L10:     cSrcSize -= hSize;
+L11: 
+L12:     return HUF_decompress4X4_usingDTable (dst, dstSize, ip, cSrcSize, DTable);
+L13: }
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v04.c::('func', 'ZSTD_decompressContinue', 'size_t', True, ('ZSTD_DCtx*', 'void*', 'size_t', 'constvoid*', 'size_t'))
+
+L01: static size_t ZSTD_decompressContinue(ZSTD_DCtx* ctx, void* dst, size_t maxDstSize, const void* src, size_t srcSize)
+L02: {
+L03:     /* Sanity check */
+L04:     if (srcSize != ctx->expected) return ERROR(srcSize_wrong);
+L05:     ZSTD_checkContinuity(ctx, dst);
+L06: 
+L07:     /* Decompress : frame header; part 1 */
+L08:     switch (ctx->stage)
+L09:     {
+L10:     case ZSTDds_getFrameHeaderSize :
+L11:         /* get frame header size */
+L12:         if (srcSize != ZSTD_frameHeaderSize_min) return ERROR(srcSize_wrong);   /* impossible */
+L13:         ctx->headerSize = ZSTD_decodeFrameHeader_Part1(ctx, src, ZSTD_frameHeaderSize_min);
+L14:         if (ZSTD_isError(ctx->headerSize)) return ctx->headerSize;
+L15:         memcpy(ctx->headerBuffer, src, ZSTD_frameHeaderSize_min);
+L16:         if (ctx->headerSize > ZSTD_frameHeaderSize_min) return ERROR(GENERIC);   /* impossible */
+L17:         ctx->expected = 0;   /* not necessary to copy more */
+L18:         /* fallthrough */
+L19:     case ZSTDds_decodeFrameHeader:
+L20:         /* get frame header */
+L21:         {   size_t const result = ZSTD_decodeFrameHeader_Part2(ctx, ctx->headerBuffer, ctx->headerSize);
+L22:             if (ZSTD_isError(result)) return result;
+L23:             ctx->expected = ZSTD_blockHeaderSize;
+L24:             ctx->stage = ZSTDds_decodeBlockHeader;
+L25:             return 0;
+L26:         }
+L27:     case ZSTDds_decodeBlockHeader:
+L28:         /* Decode block header */
+L29:         {   blockProperties_t bp;
+L30:             size_t const blockSize = ZSTD_getcBlockSize(src, ZSTD_blockHeaderSize, &bp);
+L31:             if (ZSTD_isError(blockSize)) return blockSize;
+L32:             if (bp.blockType == bt_end)
+L33:             {
+L34:                 ctx->expected = 0;
+L35:                 ctx->stage = ZSTDds_getFrameHeaderSize;
+L36:             }
+L37:             else
+L38:             {
+L39:                 ctx->expected = blockSize;
+L40:                 ctx->bType = bp.blockType;
+L41:                 ctx->stage = ZSTDds_decompressBlock;
+L42:             }
+L43:             return 0;
+L44:         }
+L45:     case ZSTDds_decompressBlock:
+L46:         {
+L47:             /* Decompress : block content */
+L48:             size_t rSize;
+L49:             switch(ctx->bType)
+L50:             {
+L51:             case bt_compressed:
+L52:                 rSize = ZSTD_decompressBlock_internal(ctx, dst, maxDstSize, src, srcSize);
+L53:                 break;
+L54:             case bt_raw :
+L55:                 rSize = ZSTD_copyRawBlock(dst, maxDstSize, src, srcSize);
+L56:                 break;
+L57:             case bt_rle :
+L58:                 return ERROR(GENERIC);   /* not yet handled */
+L59:                 break;
+L60:             case bt_end :   /* should never happen (filtered at phase 1) */
+L61:                 rSize = 0;
+L62:                 break;
+L63:             default:
+L64:                 return ERROR(GENERIC);
+L65:             }
+L66:             ctx->stage = ZSTDds_decodeBlockHeader;
+L67:             ctx->expected = ZSTD_blockHeaderSize;
+L68:             ctx->previousDstEnd = (char*)dst + rSize;
+L69:             return rSize;
+L70:         }
+L71:     default:
+L72:         return ERROR(GENERIC);   /* impossible */
+L73:     }
+L74: }
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v04.c::('func', 'ZSTD_decompress_usingDict', 'size_t', True, ('ZSTD_DCtx*', 'void*', 'size_t', 'constvoid*', 'size_t', 'constvoid*', 'size_t'))
+
+L01: static size_t ZSTD_decompress_usingDict(ZSTD_DCtx* ctx,
+L02:                                  void* dst, size_t maxDstSize,
+L03:                                  const void* src, size_t srcSize,
+L04:                                  const void* dict, size_t dictSize)
+L05: {
+L06:     const BYTE* ip = (const BYTE*)src;
+L07:     const BYTE* iend = ip + srcSize;
+L08:     BYTE* const ostart = (BYTE* const)dst;
+L09:     BYTE* op = ostart;
+L10:     BYTE* const oend = ostart + maxDstSize;
+L11:     size_t remainingSize = srcSize;
+L12:     blockProperties_t blockProperties;
+L13: 
+L14:     /* init */
+L15:     ZSTD_resetDCtx(ctx);
+L16:     if (dict)
+L17:     {
+L18:         ZSTD_decompress_insertDictionary(ctx, dict, dictSize);
+L19:         ctx->dictEnd = ctx->previousDstEnd;
+L20:         ctx->vBase = (const char*)dst - ((const char*)(ctx->previousDstEnd) - (const char*)(ctx->base));
+L21:         ctx->base = dst;
+L22:     }
+L23:     else
+L24:     {
+L25:         ctx->vBase = ctx->base = ctx->dictEnd = dst;
+L26:     }
+L27: 
+L28:     /* Frame Header */
+L29:     {
+L30:         size_t frameHeaderSize;
+L31:         if (srcSize < ZSTD_frameHeaderSize_min+ZSTD_blockHeaderSize) return ERROR(srcSize_wrong);
+L32:         frameHeaderSize = ZSTD_decodeFrameHeader_Part1(ctx, src, ZSTD_frameHeaderSize_min);
+L33:         if (ZSTD_isError(frameHeaderSize)) return frameHeaderSize;
+L34:         if (srcSize < frameHeaderSize+ZSTD_blockHeaderSize) return ERROR(srcSize_wrong);
+L35:         ip += frameHeaderSize; remainingSize -= frameHeaderSize;
+L36:         frameHeaderSize = ZSTD_decodeFrameHeader_Part2(ctx, src, frameHeaderSize);
+L37:         if (ZSTD_isError(frameHeaderSize)) return frameHeaderSize;
+L38:     }
+L39: 
+L40:     /* Loop on each block */
+L41:     while (1)
+L42:     {
+L43:         size_t decodedSize=0;
+L44:         size_t cBlockSize = ZSTD_getcBlockSize(ip, iend-ip, &blockProperties);
+L45:         if (ZSTD_isError(cBlockSize)) return cBlockSize;
+L46: 
+L47:         ip += ZSTD_blockHeaderSize;
+L48:         remainingSize -= ZSTD_blockHeaderSize;
+L49:         if (cBlockSize > remainingSize) return ERROR(srcSize_wrong);
+L50: 
+L51:         switch(blockProperties.blockType)
+L52:         {
+L53:         case bt_compressed:
+L54:             decodedSize = ZSTD_decompressBlock_internal(ctx, op, oend-op, ip, cBlockSize);
+L55:             break;
+L56:         case bt_raw :
+L57:             decodedSize = ZSTD_copyRawBlock(op, oend-op, ip, cBlockSize);
+L58:             break;
+L59:         case bt_rle :
+L60:             return ERROR(GENERIC);   /* not yet supported */
+L61:             break;
+L62:         case bt_end :
+L63:             /* end of frame */
+L64:             if (remainingSize) return ERROR(srcSize_wrong);
+L65:             break;
+L66:         default:
+L67:             return ERROR(GENERIC);   /* impossible */
+L68:         }
+L69:         if (cBlockSize == 0) break;   /* bt_end */
+L70: 
+L71:         if (ZSTD_isError(decodedSize)) return decodedSize;
+L72:         op += decodedSize;
+L73:         ip += cBlockSize;
+L74:         remainingSize -= cBlockSize;
+L75:     }
+L76: 
+L77:     return op-ostart;
+L78: }
+
+## Caller level 5
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v04.c::('func', 'ZBUFF_decompressContinue', 'size_t', True, ('ZBUFF_DCtx*', 'void*', 'size_t*', 'constvoid*', 'size_t*'))
+
+L001: static size_t ZBUFF_decompressContinue(ZBUFF_DCtx* zbc, void* dst, size_t* maxDstSizePtr, const void* src, size_t* srcSizePtr)
+L002: {
+L003:     const char* const istart = (const char*)src;
+L004:     const char* ip = istart;
+L005:     const char* const iend = istart + *srcSizePtr;
+L006:     char* const ostart = (char*)dst;
+L007:     char* op = ostart;
+L008:     char* const oend = ostart + *maxDstSizePtr;
+L009:     U32 notDone = 1;
+L010: 
+L011:     DEBUGLOG(5, "ZBUFF_decompressContinue");
+L012:     while (notDone)
+L013:     {
+L014:         switch(zbc->stage)
+L015:         {
+L016: 
+L017:         case ZBUFFds_init :
+L018:             DEBUGLOG(5, "ZBUFF_decompressContinue: stage==ZBUFFds_init => ERROR(init_missing)");
+L019:             return ERROR(init_missing);
+L020: 
+L021:         case ZBUFFds_readHeader :
+L022:             /* read header from src */
+L023:             {   size_t const headerSize = ZSTD_getFrameParams(&(zbc->params), src, *srcSizePtr);
+L024:                 if (ZSTD_isError(headerSize)) return headerSize;
+L025:                 if (headerSize) {
+L026:                     /* not enough input to decode header : tell how many bytes would be necessary */
+L027:                     memcpy(zbc->headerBuffer+zbc->hPos, src, *srcSizePtr);
+L028:                     zbc->hPos += *srcSizePtr;
+L029:                     *maxDstSizePtr = 0;
+L030:                     zbc->stage = ZBUFFds_loadHeader;
+L031:                     return headerSize - zbc->hPos;
+L032:                 }
+L033:                 zbc->stage = ZBUFFds_decodeHeader;
+L034:                 break;
+L035:             }
+L036: 
+L037:         case ZBUFFds_loadHeader:
+L038:             /* complete header from src */
+L039:             {   size_t headerSize = ZBUFF_limitCopy(
+L040:                     zbc->headerBuffer + zbc->hPos, ZSTD_frameHeaderSize_max - zbc->hPos,
+L041:                     src, *srcSizePtr);
+L042:                 zbc->hPos += headerSize;
+L043:                 ip += headerSize;
+L044:                 headerSize = ZSTD_getFrameParams(&(zbc->params), zbc->headerBuffer, zbc->hPos);
+L045:                 if (ZSTD_isError(headerSize)) return headerSize;
+L046:                 if (headerSize) {
+L047:                     /* not enough input to decode header : tell how many bytes would be necessary */
+L048:                     *maxDstSizePtr = 0;
+L049:                     return headerSize - zbc->hPos;
+L050:             }   }
+L051:             /* intentional fallthrough */
+L052: 
+L053:         case ZBUFFds_decodeHeader:
+L054:                 /* apply header to create / resize buffers */
+L055:                 {   size_t const neededOutSize = (size_t)1 << zbc->params.windowLog;
+L056:                     size_t const neededInSize = BLOCKSIZE;   /* a block is never > BLOCKSIZE */
+L057:                     if (zbc->inBuffSize < neededInSize) {
+L058:                         free(zbc->inBuff);
+L059:                         zbc->inBuffSize = neededInSize;
+L060:                         zbc->inBuff = (char*)malloc(neededInSize);
+L061:                         if (zbc->inBuff == NULL) return ERROR(memory_allocation);
+L062:                     }
+L063:                     if (zbc->outBuffSize < neededOutSize) {
+L064:                         free(zbc->outBuff);
+L065:                         zbc->outBuffSize = neededOutSize;
+L066:                         zbc->outBuff = (char*)malloc(neededOutSize);
+L067:                         if (zbc->outBuff == NULL) return ERROR(memory_allocation);
+L068:                 }   }
+L069:                 if (zbc->dictSize)
+L070:                     ZSTD_decompress_insertDictionary(zbc->zc, zbc->dict, zbc->dictSize);
+L071:                 if (zbc->hPos) {
+L072:                     /* some data already loaded into headerBuffer : transfer into inBuff */
+L073:                     memcpy(zbc->inBuff, zbc->headerBuffer, zbc->hPos);
+L074:                     zbc->inPos = zbc->hPos;
+L075:                     zbc->hPos = 0;
+L076:                     zbc->stage = ZBUFFds_load;
+L077:                     break;
+L078:                 }
+L079:                 zbc->stage = ZBUFFds_read;
+L080: 		/* fall-through */
+L081:         case ZBUFFds_read:
+L082:             {
+L083:                 size_t neededInSize = ZSTD_nextSrcSizeToDecompress(zbc->zc);
+L084:                 if (neededInSize==0)   /* end of frame */
+L085:                 {
+L086:                     zbc->stage = ZBUFFds_init;
+L087:                     notDone = 0;
+L088:                     break;
+L089:                 }
+L090:                 if ((size_t)(iend-ip) >= neededInSize)
+L091:                 {
+L092:                     /* directly decode from src */
+L093:                     size_t decodedSize = ZSTD_decompressContinue(zbc->zc,
+L094:                         zbc->outBuff + zbc->outStart, zbc->outBuffSize - zbc->outStart,
+L095:                         ip, neededInSize);
+L096:                     if (ZSTD_isError(decodedSize)) return decodedSize;
+L097:                     ip += neededInSize;
+L098:                     if (!decodedSize) break;   /* this was just a header */
+L099:                     zbc->outEnd = zbc->outStart +  decodedSize;
+L100:                     zbc->stage = ZBUFFds_flush;
+L101:                     break;
+L102:                 }
+L103:                 if (ip==iend) { notDone = 0; break; }   /* no more input */
+L104:                 zbc->stage = ZBUFFds_load;
+L105:             }
+L106: 	    /* fall-through */
+L107:         case ZBUFFds_load:
+L108:             {
+L109:                 size_t neededInSize = ZSTD_nextSrcSizeToDecompress(zbc->zc);
+L110:                 size_t toLoad = neededInSize - zbc->inPos;   /* should always be <= remaining space within inBuff */
+L111:                 size_t loadedSize;
+L112:                 if (toLoad > zbc->inBuffSize - zbc->inPos) return ERROR(corruption_detected);   /* should never happen */
+L113:                 loadedSize = ZBUFF_limitCopy(zbc->inBuff + zbc->inPos, toLoad, ip, iend-ip);
+L114:                 ip += loadedSize;
+L115:                 zbc->inPos += loadedSize;
+L116:                 if (loadedSize < toLoad) { notDone = 0; break; }   /* not enough input, wait for more */
+L117:                 {
+L118:                     size_t decodedSize = ZSTD_decompressContinue(zbc->zc,
+L119:                         zbc->outBuff + zbc->outStart, zbc->outBuffSize - zbc->outStart,
+L120:                         zbc->inBuff, neededInSize);
+L121:                     if (ZSTD_isError(decodedSize)) return decodedSize;
+L122:                     zbc->inPos = 0;   /* input is consumed */
+L123:                     if (!decodedSize) { zbc->stage = ZBUFFds_read; break; }   /* this was just a header */
+L124:                     zbc->outEnd = zbc->outStart +  decodedSize;
+L125:                     zbc->stage = ZBUFFds_flush;
+L126:                     /* ZBUFFds_flush follows */
+L127:                 }
+L128:             }
+L129: 	    /* fall-through */
+L130:         case ZBUFFds_flush:
+L131:             {
+L132:                 size_t toFlushSize = zbc->outEnd - zbc->outStart;
+L133:                 size_t flushedSize = ZBUFF_limitCopy(op, oend-op, zbc->outBuff + zbc->outStart, toFlushSize);
+L134:                 op += flushedSize;
+L135:                 zbc->outStart += flushedSize;
+L136:                 if (flushedSize == toFlushSize)
+L137:                 {
+L138:                     zbc->stage = ZBUFFds_read;
+L139:                     if (zbc->outStart + BLOCKSIZE > zbc->outBuffSize)
+L140:                         zbc->outStart = zbc->outEnd = 0;
+L141:                     break;
+L142:                 }
+L143:                 /* cannot flush everything */
+L144:                 notDone = 0;
+L145:                 break;
+L146:             }
+L147:         default: return ERROR(GENERIC);   /* impossible */
+L148:         }
+L149:     }
+L150: 
+L151:     *srcSizePtr = ip-istart;
+L152:     *maxDstSizePtr = op-ostart;
+L153: 
+L154:     {
+L155:         size_t nextSrcSizeHint = ZSTD_nextSrcSizeToDecompress(zbc->zc);
+L156:         if (nextSrcSizeHint > 3) nextSrcSizeHint+= 3;   /* get the next block header while at it */
+L157:         nextSrcSizeHint -= zbc->inPos;   /* already loaded*/
+L158:         return nextSrcSizeHint;
+L159:     }
+L160: }
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v04.c::('func', 'ZSTDv04_decompressContinue', 'size_t', False, ('ZSTDv04_Dctx*', 'void*', 'size_t', 'constvoid*', 'size_t'))
+
+L1: size_t ZSTDv04_decompressContinue(ZSTDv04_Dctx* dctx, void* dst, size_t maxDstSize, const void* src, size_t srcSize)
+L2: {
+L3:     return ZSTD_decompressContinue(dctx, dst, maxDstSize, src, srcSize);
+L4: }
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v04.c::('func', 'ZSTDv04_decompressDCtx', 'size_t', False, ('ZSTD_DCtx*', 'void*', 'size_t', 'constvoid*', 'size_t'))
+
+L1: size_t ZSTDv04_decompressDCtx(ZSTD_DCtx* dctx, void* dst, size_t maxDstSize, const void* src, size_t srcSize)
+L2: {
+L3:     return ZSTD_decompress_usingDict(dctx, dst, maxDstSize, src, srcSize, NULL, 0);
+L4: }
+
+## Caller level 6
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v04.c::('func', 'ZBUFFv04_decompressContinue', 'size_t', False, ('ZBUFFv04_DCtx*', 'void*', 'size_t*', 'constvoid*', 'size_t*'))
+
+L1: size_t ZBUFFv04_decompressContinue(ZBUFFv04_DCtx* dctx, void* dst, size_t* maxDstSizePtr, const void* src, size_t* srcSizePtr)
+L2: {
+L3:     DEBUGLOG(5, "ZBUFFv04_decompressContinue");
+L4:     return ZBUFF_decompressContinue(dctx, dst, maxDstSizePtr, src, srcSizePtr);
+L5: }
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v04.c::('func', 'ZSTDv04_decompress', 'size_t', False, ('void*', 'size_t', 'constvoid*', 'size_t'))
+
+L01: size_t ZSTDv04_decompress(void* dst, size_t maxDstSize, const void* src, size_t srcSize)
+L02: {
+L03: #if defined(ZSTD_HEAPMODE) && (ZSTD_HEAPMODE==1)
+L04:     size_t regenSize;
+L05:     ZSTD_DCtx* dctx = ZSTD_createDCtx();
+L06:     if (dctx==NULL) return ERROR(memory_allocation);
+L07:     regenSize = ZSTDv04_decompressDCtx(dctx, dst, maxDstSize, src, srcSize);
+L08:     ZSTD_freeDCtx(dctx);
+L09:     return regenSize;
+L10: #else
+L11:     ZSTD_DCtx dctx;
+L12:     return ZSTDv04_decompressDCtx(&dctx, dst, maxDstSize, src, srcSize);
+L13: #endif
+L14: }

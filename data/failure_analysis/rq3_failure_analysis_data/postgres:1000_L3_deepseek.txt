@@ -1,0 +1,18 @@
+{
+  "label": "TP",
+  "reason": "NUM_numpart_to_char writes locale strings (L_negative_sign, L_positive_sign, decimal) into Np->inout_p using strcpy without any bounds check. When called with Np->is_to_char true the outer loop in NUM_processor does not enforce a size limit on the output buffer, allowing a classic buffer overflow if the remaining buffer space is smaller than the source string.",
+  "evidence": [
+    {
+      "file": "unknown",
+      "lines": "L039,L041,L107,L117,L177,L179",
+      "role": "dangerous_sink",
+      "note": "strcpy calls into Np->inout_p without checking available space"
+    },
+    {
+      "file": "unknown",
+      "lines": "L166-L170",
+      "role": "context",
+      "note": "NUM_processor loop body; when Np->is_to_char is true the loop runs without any bound check on Np->inout_p"
+    }
+  ]
+}

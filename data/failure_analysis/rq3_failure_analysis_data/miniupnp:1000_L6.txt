@@ -1,0 +1,2809 @@
+### SAST finding
+Warning type: CWE-119: Improper Restriction of Operations within the Bounds of a Memory Buffer
+Warning code line: getHTTPResponse(int s, int * size)
+
+### Function containing the warning line
+// Enclosing function body 1
+L001: void *
+L002: getHTTPResponse(int s, int * size)
+L003: {
+L004: 	char buf[2048];
+L005: 	int n;
+L006: 	int endofheaders = 0;
+L007: 	int chunked = 0;
+L008: 	int content_length = -1;
+L009: 	unsigned int chunksize = 0;
+L010: 	unsigned int bytestocopy = 0;
+L011: 	/* buffers : */
+L012: 	char * header_buf;
+L013: 	unsigned int header_buf_len = 2048;
+L014: 	unsigned int header_buf_used = 0;
+L015: 	char * content_buf;
+L016: 	unsigned int content_buf_len = 2048;
+L017: 	unsigned int content_buf_used = 0;
+L018: 	char chunksize_buf[32];
+L019: 	unsigned int chunksize_buf_index;
+L020: 
+L021: 	header_buf = malloc(header_buf_len);
+L022: 	content_buf = malloc(content_buf_len);
+L023: 	chunksize_buf[0] = '\0';
+L024: 	chunksize_buf_index = 0;
+L025: 
+L026: 	while((n = receivedata(s, buf, 2048, 5000, NULL)) > 0)
+L027: 	{
+L028: 		if(endofheaders == 0)
+L029: 		{
+L030: 			int i;
+L031: 			int linestart=0;
+L032: 			int colon=0;
+L033: 			int valuestart=0;
+L034: 			if(header_buf_used + n > header_buf_len) {
+L035: 				header_buf = realloc(header_buf, header_buf_used + n);
+L036: 				header_buf_len = header_buf_used + n;
+L037: 			}
+L038: 			memcpy(header_buf + header_buf_used, buf, n);
+L039: 			header_buf_used += n;
+L040: 			/* search for CR LF CR LF (end of headers)
+L041: 			 * recognize also LF LF */
+L042: 			i = 0;
+L043: 			while(i < ((int)header_buf_used-1) && (endofheaders == 0)) {
+L044: 				if(header_buf[i] == '\r') {
+L045: 					i++;
+L046: 					if(header_buf[i] == '\n') {
+L047: 						i++;
+L048: 						if(i < (int)header_buf_used && header_buf[i] == '\r') {
+L049: 							i++;
+L050: 							if(i < (int)header_buf_used && header_buf[i] == '\n') {
+L051: 								endofheaders = i+1;
+L052: 							}
+L053: 						}
+L054: 					}
+L055: 				} else if(header_buf[i] == '\n') {
+L056: 					i++;
+L057: 					if(header_buf[i] == '\n') {
+L058: 						endofheaders = i+1;
+L059: 					}
+L060: 				}
+L061: 				i++;
+L062: 			}
+L063: 			if(endofheaders == 0)
+L064: 				continue;
+L065: 			/* parse header lines */
+L066: 			for(i = 0; i < endofheaders - 1; i++) {
+L067: 				if(colon <= linestart && header_buf[i]==':')
+L068: 				{
+L069: 					colon = i;
+L070: 					while(i < (endofheaders-1)
+L071: 					      && (header_buf[i+1] == ' ' || header_buf[i+1] == '\t'))
+L072: 						i++;
+L073: 					valuestart = i + 1;
+L074: 				}
+L075: 				/* detecting end of line */
+L076: 				else if(header_buf[i]=='\r' || header_buf[i]=='\n')
+L077: 				{
+L078: 					if(colon > linestart && valuestart > colon)
+L079: 					{
+L080: #ifdef DEBUG
+L081: 						printf("header='%.*s', value='%.*s'\n",
+L082: 						       colon-linestart, header_buf+linestart,
+L083: 						       i-valuestart, header_buf+valuestart);
+L084: #endif
+L085: 						if(0==strncasecmp(header_buf+linestart, "content-length", colon-linestart))
+L086: 						{
+L087: 							content_length = atoi(header_buf+valuestart);
+L088: #ifdef DEBUG
+L089: 							printf("Content-Length: %d\n", content_length);
+L090: #endif
+L091: 						}
+L092: 						else if(0==strncasecmp(header_buf+linestart, "transfer-encoding", colon-linestart)
+L093: 						   && 0==strncasecmp(header_buf+valuestart, "chunked", 7))
+L094: 						{
+L095: #ifdef DEBUG
+L096: 							printf("chunked transfer-encoding!\n");
+L097: #endif
+L098: 							chunked = 1;
+L099: 						}
+L100: 					}
+L101: 					while((i < (int)header_buf_used) && (header_buf[i]=='\r' || header_buf[i] == '\n'))
+L102: 						i++;
+L103: 					linestart = i;
+L104: 					colon = linestart;
+L105: 					valuestart = 0;
+L106: 				}
+L107: 			}
+L108: 			/* copy the remaining of the received data back to buf */
+L109: 			n = header_buf_used - endofheaders;
+L110: 			memcpy(buf, header_buf + endofheaders, n);
+L111: 			/* if(headers) */
+L112: 		}
+L113: 		if(endofheaders)
+L114: 		{
+L115: 			/* content */
+L116: 			if(chunked)
+L117: 			{
+L118: 				int i = 0;
+L119: 				while(i < n)
+L120: 				{
+L121: 					if(chunksize == 0)
+L122: 					{
+L123: 						/* reading chunk size */
+L124: 						if(chunksize_buf_index == 0) {
+L125: 							/* skipping any leading CR LF */
+L126: 							if(i<n && buf[i] == '\r') i++;
+L127: 							if(i<n && buf[i] == '\n') i++;
+L128: 						}
+L129: 						while(i<n && isxdigit(buf[i])
+L130: 						     && chunksize_buf_index < (sizeof(chunksize_buf)-1))
+L131: 						{
+L132: 							chunksize_buf[chunksize_buf_index++] = buf[i];
+L133: 							chunksize_buf[chunksize_buf_index] = '\0';
+L134: 							i++;
+L135: 						}
+L136: 						while(i<n && buf[i] != '\r' && buf[i] != '\n')
+L137: 							i++; /* discarding chunk-extension */
+L138: 						if(i<n && buf[i] == '\r') i++;
+L139: 						if(i<n && buf[i] == '\n') {
+L140: 							unsigned int j;
+L141: 							for(j = 0; j < chunksize_buf_index; j++) {
+L142: 							if(chunksize_buf[j] >= '0'
+L143: 							   && chunksize_buf[j] <= '9')
+L144: 								chunksize = (chunksize << 4) + (chunksize_buf[j] - '0');
+L145: 							else
+L146: 								chunksize = (chunksize << 4) + ((chunksize_buf[j] | 32) - 'a' + 10);
+L147: 							}
+L148: 							chunksize_buf[0] = '\0';
+L149: 							chunksize_buf_index = 0;
+L150: 							i++;
+L151: 						} else {
+L152: 							/* not finished to get chunksize */
+L153: 							continue;
+L154: 						}
+L155: #ifdef DEBUG
+L156: 						printf("chunksize = %u (%x)\n", chunksize, chunksize);
+L157: #endif
+L158: 						if(chunksize == 0)
+L159: 						{
+L160: #ifdef DEBUG
+L161: 							printf("end of HTTP content - %d %d\n", i, n);
+L162: 							/*printf("'%.*s'\n", n-i, buf+i);*/
+L163: #endif
+L164: 							goto end_of_stream;
+L165: 						}
+L166: 					}
+L167: 					bytestocopy = ((int)chunksize < (n - i))?chunksize:(unsigned int)(n - i);
+L168: 					if((content_buf_used + bytestocopy) > content_buf_len)
+L169: 					{
+L170: 						if(content_length >= (int)(content_buf_used + bytestocopy)) {
+L171: 							content_buf_len = content_length;
+L172: 						} else {
+L173: 							content_buf_len = content_buf_used + bytestocopy;
+L174: 						}
+L175: 						content_buf = (char *)realloc((void *)content_buf,
+L176: 						                              content_buf_len);
+L177: 					}
+L178: 					memcpy(content_buf + content_buf_used, buf + i, bytestocopy);
+L179: 					content_buf_used += bytestocopy;
+L180: 					i += bytestocopy;
+L181: 					chunksize -= bytestocopy;
+L182: 				}
+L183: 			}
+L184: 			else
+L185: 			{
+L186: 				/* not chunked */
+L187: 				if(content_length > 0
+L188: 				   && (int)(content_buf_used + n) > content_length) {
+L189: 					/* skipping additional bytes */
+L190: 					n = content_length - content_buf_used;
+L191: 				}
+L192: 				if(content_buf_used + n > content_buf_len)
+L193: 				{
+L194: 					if(content_length >= (int)(content_buf_used + n)) {
+L195: 						content_buf_len = content_length;
+L196: 					} else {
+L197: 						content_buf_len = content_buf_used + n;
+L198: 					}
+L199: 					content_buf = (char *)realloc((void *)content_buf,
+L200: 					                              content_buf_len);
+L201: 				}
+L202: 				memcpy(content_buf + content_buf_used, buf, n);
+L203: 				content_buf_used += n;
+L204: 			}
+L205: 		}
+L206: 		/* use the Content-Length header value if available */
+L207: 		if(content_length > 0 && (int)content_buf_used >= content_length)
+L208: 		{
+L209: #ifdef DEBUG
+L210: 			printf("End of HTTP content\n");
+L211: #endif
+L212: 			break;
+L213: 		}
+L214: 	}
+L215: end_of_stream:
+L216: 	free(header_buf); header_buf = NULL;
+L217: 	*size = content_buf_used;
+L218: 	if(content_buf_used == 0)
+L219: 	{
+L220: 		free(content_buf);
+L221: 		content_buf = NULL;
+L222: 	}
+L223: 	return content_buf;
+L224: }
+
+### Caller Context
+## Caller level 1
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniupnpc.c::('func', 'simpleUPnPcommand2', 'char', False, ('int', 'constchar*', 'constchar*', 'constchar*', 'struct UPNParg*', 'int*', 'constchar*'))
+
+L001: char * simpleUPnPcommand2(int s, const char * url, const char * service,
+L002: 		       const char * action, struct UPNParg * args,
+L003: 		       int * bufsize, const char * httpversion)
+L004: {
+L005: 	char hostname[MAXHOSTNAMELEN+1];
+L006: 	unsigned short port = 0;
+L007: 	char * path;
+L008: 	char soapact[128];
+L009: 	char soapbody[2048];
+L010: 	char * buf;
+L011:     int n;
+L012: 
+L013: 	*bufsize = 0;
+L014: 	snprintf(soapact, sizeof(soapact), "%s#%s", service, action);
+L015: 	if(args==NULL)
+L016: 	{
+L017: 		/*soapbodylen = */snprintf(soapbody, sizeof(soapbody),
+L018: 						"<?xml version=\"1.0\"?>\r\n"
+L019: 	    	              "<" SOAPPREFIX ":Envelope "
+L020: 						  "xmlns:" SOAPPREFIX "=\"http://schemas.xmlsoap.org/soap/envelope/\" "
+L021: 						  SOAPPREFIX ":encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">"
+L022: 						  "<" SOAPPREFIX ":Body>"
+L023: 						  "<" SERVICEPREFIX ":%s xmlns:" SERVICEPREFIX "=\"%s\">"
+L024: 						  "</" SERVICEPREFIX ":%s>"
+L025: 						  "</" SOAPPREFIX ":Body></" SOAPPREFIX ":Envelope>"
+L026: 					 	  "\r\n", action, service, action);
+L027: 	}
+L028: 	else
+L029: 	{
+L030: 		char * p;
+L031: 		const char * pe, * pv;
+L032: 		int soapbodylen;
+L033: 		soapbodylen = snprintf(soapbody, sizeof(soapbody),
+L034: 						"<?xml version=\"1.0\"?>\r\n"
+L035: 	    	            "<" SOAPPREFIX ":Envelope "
+L036: 						"xmlns:" SOAPPREFIX "=\"http://schemas.xmlsoap.org/soap/envelope/\" "
+L037: 						SOAPPREFIX ":encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">"
+L038: 						"<" SOAPPREFIX ":Body>"
+L039: 						"<" SERVICEPREFIX ":%s xmlns:" SERVICEPREFIX "=\"%s\">",
+L040: 						action, service);
+L041: 		p = soapbody + soapbodylen;
+L042: 		while(args->elt)
+L043: 		{
+L044: 			/* check that we are never overflowing the string... */
+L045: 			if(soapbody + sizeof(soapbody) <= p + 100)
+L046: 			{
+L047: 				/* we keep a margin of at least 100 bytes */
+L048: 				return NULL;
+L049: 			}
+L050: 			*(p++) = '<';
+L051: 			pe = args->elt;
+L052: 			while(*pe)
+L053: 				*(p++) = *(pe++);
+L054: 			*(p++) = '>';
+L055: 			if((pv = args->val))
+L056: 			{
+L057: 				while(*pv)
+L058: 					*(p++) = *(pv++);
+L059: 			}
+L060: 			*(p++) = '<';
+L061: 			*(p++) = '/';
+L062: 			pe = args->elt;
+L063: 			while(*pe)
+L064: 				*(p++) = *(pe++);
+L065: 			*(p++) = '>';
+L066: 			args++;
+L067: 		}
+L068: 		*(p++) = '<';
+L069: 		*(p++) = '/';
+L070: 		*(p++) = SERVICEPREFIX2;
+L071: 		*(p++) = ':';
+L072: 		pe = action;
+L073: 		while(*pe)
+L074: 			*(p++) = *(pe++);
+L075: 		strncpy(p, "></" SOAPPREFIX ":Body></" SOAPPREFIX ":Envelope>\r\n",
+L076: 		        soapbody + sizeof(soapbody) - p);
+L077: 	}
+L078: 	if(!parseURL(url, hostname, &port, &path, NULL)) return NULL;
+L079: 	if(s < 0) {
+L080: 		s = connecthostport(hostname, port, 0);
+L081: 		if(s < 0) {
+L082: 			/* failed to connect */
+L083: 			return NULL;
+L084: 		}
+L085: 	}
+L086: 
+L087: 	n = soapPostSubmit(s, path, hostname, port, soapact, soapbody, httpversion);
+L088: 	if(n<=0) {
+L089: #ifdef DEBUG
+L090: 		printf("Error sending SOAP request\n");
+L091: #endif
+L092: 		closesocket(s);
+L093: 		return NULL;
+L094: 	}
+L095: 
+L096: 	buf = getHTTPResponse(s, bufsize);
+L097: #ifdef DEBUG
+L098: 	if(*bufsize > 0 && buf)
+L099: 	{
+L100: 		printf("SOAP Response :\n%.*s\n", *bufsize, buf);
+L101: 	}
+L102: #endif
+L103: 	closesocket(s);
+L104: 	return buf;
+L105: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniwget.c::('func', 'miniwget3', 'void', True, ('constchar*', 'unsigned short', 'constchar*', 'int*', 'char*', 'int', 'constchar*', 'unsigned int'))
+
+L001: static void *
+L002: miniwget3(const char * host,
+L003:           unsigned short port, const char * path,
+L004:           int * size, char * addr_str, int addr_str_len,
+L005:           const char * httpversion, unsigned int scope_id)
+L006: {
+L007: 	char buf[2048];
+L008:     int s;
+L009: 	int n;
+L010: 	int len;
+L011: 	int sent;
+L012: 	void * content;
+L013: 
+L014: 	*size = 0;
+L015: 	s = connecthostport(host, port, scope_id);
+L016: 	if(s < 0)
+L017: 		return NULL;
+L018: 
+L019: 	/* get address for caller ! */
+L020: 	if(addr_str)
+L021: 	{
+L022: 		struct sockaddr_storage saddr;
+L023: 		socklen_t saddrlen;
+L024: 
+L025: 		saddrlen = sizeof(saddr);
+L026: 		if(getsockname(s, (struct sockaddr *)&saddr, &saddrlen) < 0)
+L027: 		{
+L028: 			perror("getsockname");
+L029: 		}
+L030: 		else
+L031: 		{
+L032: #if defined(__amigaos__) && !defined(__amigaos4__)
+L033: 	/* using INT WINAPI WSAAddressToStringA(LPSOCKADDR, DWORD, LPWSAPROTOCOL_INFOA, LPSTR, LPDWORD);
+L034:      * But his function make a string with the port :  nn.nn.nn.nn:port */
+L035: /*		if(WSAAddressToStringA((SOCKADDR *)&saddr, sizeof(saddr),
+L036:                             NULL, addr_str, (DWORD *)&addr_str_len))
+L037: 		{
+L038: 		    printf("WSAAddressToStringA() failed : %d\n", WSAGetLastError());
+L039: 		}*/
+L040: 			/* the following code is only compatible with ip v4 addresses */
+L041: 			strncpy(addr_str, inet_ntoa(((struct sockaddr_in *)&saddr)->sin_addr), addr_str_len);
+L042: #else
+L043: #if 0
+L044: 			if(saddr.sa_family == AF_INET6) {
+L045: 				inet_ntop(AF_INET6,
+L046: 				          &(((struct sockaddr_in6 *)&saddr)->sin6_addr),
+L047: 				          addr_str, addr_str_len);
+L048: 			} else {
+L049: 				inet_ntop(AF_INET,
+L050: 				          &(((struct sockaddr_in *)&saddr)->sin_addr),
+L051: 				          addr_str, addr_str_len);
+L052: 			}
+L053: #endif
+L054: 			/* getnameinfo return ip v6 address with the scope identifier
+L055: 			 * such as : 2a01:e35:8b2b:7330::%4281128194 */
+L056: 			n = getnameinfo((const struct sockaddr *)&saddr, saddrlen,
+L057: 			                addr_str, addr_str_len,
+L058: 			                NULL, 0,
+L059: 			                NI_NUMERICHOST | NI_NUMERICSERV);
+L060: 			if(n != 0) {
+L061: #ifdef _WIN32
+L062: 				fprintf(stderr, "getnameinfo() failed : %d\n", n);
+L063: #else
+L064: 				fprintf(stderr, "getnameinfo() failed : %s\n", gai_strerror(n));
+L065: #endif
+L066: 			}
+L067: #endif
+L068: 		}
+L069: #ifdef DEBUG
+L070: 		printf("address miniwget : %s\n", addr_str);
+L071: #endif
+L072: 	}
+L073: 
+L074: 	len = snprintf(buf, sizeof(buf),
+L075:                  "GET %s HTTP/%s\r\n"
+L076: 			     "Host: %s:%d\r\n"
+L077: 				 "Connection: Close\r\n"
+L078: 				 "User-Agent: " OS_STRING ", UPnP/1.0, MiniUPnPc/" MINIUPNPC_VERSION_STRING "\r\n"
+L079: 
+L080: 				 "\r\n",
+L081: 			   path, httpversion, host, port);
+L082: 	sent = 0;
+L083: 	/* sending the HTTP request */
+L084: 	while(sent < len)
+L085: 	{
+L086: 		n = send(s, buf+sent, len-sent, 0);
+L087: 		if(n < 0)
+L088: 		{
+L089: 			perror("send");
+L090: 			closesocket(s);
+L091: 			return NULL;
+L092: 		}
+L093: 		else
+L094: 		{
+L095: 			sent += n;
+L096: 		}
+L097: 	}
+L098: 	content = getHTTPResponse(s, size);
+L099: 	closesocket(s);
+L100: 	return content;
+L101: }
+
+## Caller level 2
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniupnpc.c::('func', 'simpleUPnPcommand', 'char', False, ('int', 'constchar*', 'constchar*', 'constchar*', 'struct UPNParg*', 'int*'))
+
+L01: char * simpleUPnPcommand(int s, const char * url, const char * service,
+L02: 		       const char * action, struct UPNParg * args,
+L03: 		       int * bufsize)
+L04: {
+L05: 	char * buf;
+L06: 
+L07: #if 1
+L08: 	buf = simpleUPnPcommand2(s, url, service, action, args, bufsize, "1.1");
+L09: #else
+L10: 	buf = simpleUPnPcommand2(s, url, service, action, args, bufsize, "1.0");
+L11: 	if (!buf || *bufsize == 0)
+L12: 	{
+L13: #if DEBUG
+L14: 	    printf("Error or no result from SOAP request; retrying with HTTP/1.1\n");
+L15: #endif
+L16: 		buf = simpleUPnPcommand2(s, url, service, action, args, bufsize, "1.1");
+L17: 	}
+L18: #endif
+L19: 	return buf;
+L20: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniwget.c::('func', 'miniwget2', 'void', True, ('constchar*', 'unsigned short', 'constchar*', 'int*', 'char*', 'int', 'unsigned int'))
+
+L01: static void *
+L02: miniwget2(const char * host,
+L03: 		  unsigned short port, const char * path,
+L04: 		  int * size, char * addr_str, int addr_str_len,
+L05:           unsigned int scope_id)
+L06: {
+L07: 	char * respbuffer;
+L08: 
+L09: #if 1
+L10: 	respbuffer = miniwget3(host, port, path, size,
+L11: 	                       addr_str, addr_str_len, "1.1", scope_id);
+L12: #else
+L13: 	respbuffer = miniwget3(host, port, path, size,
+L14: 	                       addr_str, addr_str_len, "1.0", scope_id);
+L15: 	if (*size == 0)
+L16: 	{
+L17: #ifdef DEBUG
+L18: 		printf("Retrying with HTTP/1.1\n");
+L19: #endif
+L20: 		free(respbuffer);
+L21: 		respbuffer = miniwget3(host, port, path, size,
+L22: 		                       addr_str, addr_str_len, "1.1", scope_id);
+L23: 	}
+L24: #endif
+L25: 	return respbuffer;
+L26: }
+
+## Caller level 3
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniwget.c::('func', 'miniwget', 'void', False, ('constchar*', 'int*', 'unsigned int'))
+
+L01: void *
+L02: miniwget(const char * url, int * size, unsigned int scope_id)
+L03: {
+L04: 	unsigned short port;
+L05: 	char * path;
+L06: 	/* protocol://host:port/chemin */
+L07: 	char hostname[MAXHOSTNAMELEN+1];
+L08: 	*size = 0;
+L09: 	if(!parseURL(url, hostname, &port, &path, &scope_id))
+L10: 		return NULL;
+L11: #ifdef DEBUG
+L12: 	printf("parsed url : hostname='%s' port=%hu path='%s' scope_id=%u\n",
+L13: 	       hostname, port, path, scope_id);
+L14: #endif
+L15: 	return miniwget2(hostname, port, path, size, 0, 0, scope_id);
+L16: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniwget.c::('func', 'miniwget_getaddr', 'void', False, ('constchar*', 'int*', 'char*', 'int', 'unsigned int'))
+
+L01: void *
+L02: miniwget_getaddr(const char * url, int * size,
+L03:                  char * addr, int addrlen, unsigned int scope_id)
+L04: {
+L05: 	unsigned short port;
+L06: 	char * path;
+L07: 	/* protocol://host:port/path */
+L08: 	char hostname[MAXHOSTNAMELEN+1];
+L09: 	*size = 0;
+L10: 	if(addr)
+L11: 		addr[0] = '\0';
+L12: 	if(!parseURL(url, hostname, &port, &path, &scope_id))
+L13: 		return NULL;
+L14: #ifdef DEBUG
+L15: 	printf("parsed url : hostname='%s' port=%hu path='%s' scope_id=%u\n",
+L16: 	       hostname, port, path, scope_id);
+L17: #endif
+L18: 	return miniwget2(hostname, port, path, size, addr, addrlen, scope_id);
+L19: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_AddPinhole', 'LIBSPEC', False, ('constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*', 'char*'))
+
+L01: LIBSPEC int
+L02: UPNP_AddPinhole(const char * controlURL, const char * servicetype,
+L03:                     const char * remoteHost,
+L04:                     const char * remotePort,
+L05:                     const char * intClient,
+L06:                     const char * intPort,
+L07:                     const char * proto,
+L08:                     const char * leaseTime,
+L09:                     char * uniqueID)
+L10: {
+L11: 	struct UPNParg * AddPinholeArgs;
+L12: 	char * buffer;
+L13: 	int bufsize;
+L14: 	struct NameValueParserData pdata;
+L15: 	const char * resVal;
+L16: 	char * p;
+L17: 	int ret;
+L18: 
+L19: 	if(!intPort || !intClient || !proto || !remoteHost || !remotePort || !leaseTime)
+L20: 		return UPNPCOMMAND_INVALID_ARGS;
+L21: 
+L22: 	AddPinholeArgs = calloc(7, sizeof(struct UPNParg));
+L23: 	/* RemoteHost can be wilcarded */
+L24: 	if(strncmp(remoteHost, "empty", 5)==0)
+L25: 	{
+L26: 		AddPinholeArgs[0].elt = "RemoteHost";
+L27: 		AddPinholeArgs[0].val = "";
+L28: 	}
+L29: 	else
+L30: 	{
+L31: 		AddPinholeArgs[0].elt = "RemoteHost";
+L32: 		AddPinholeArgs[0].val = remoteHost;
+L33: 	}
+L34: 	AddPinholeArgs[1].elt = "RemotePort";
+L35: 	AddPinholeArgs[1].val = remotePort;
+L36: 	AddPinholeArgs[2].elt = "Protocol";
+L37: 	AddPinholeArgs[2].val = proto;
+L38: 	AddPinholeArgs[3].elt = "InternalPort";
+L39: 	AddPinholeArgs[3].val = intPort;
+L40: 	if(strncmp(intClient, "empty", 5)==0)
+L41: 	{
+L42: 		AddPinholeArgs[4].elt = "InternalClient";
+L43: 		AddPinholeArgs[4].val = "";
+L44: 	}
+L45: 	else
+L46: 	{
+L47: 		AddPinholeArgs[4].elt = "InternalClient";
+L48: 		AddPinholeArgs[4].val = intClient;
+L49: 	}
+L50: 	AddPinholeArgs[5].elt = "LeaseTime";
+L51: 	AddPinholeArgs[5].val = leaseTime;
+L52: 	buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L53: 	                           "AddPinhole", AddPinholeArgs, &bufsize);
+L54: 	if(!buffer)
+L55: 		return UPNPCOMMAND_HTTP_ERROR;
+L56: 	ParseNameValue(buffer, bufsize, &pdata);
+L57: 	free(buffer); buffer = NULL;
+L58: 	p = GetValueFromNameValueList(&pdata, "UniqueID");
+L59: 	if(p)
+L60: 	{
+L61: 		strncpy(uniqueID, p, 8);
+L62: 		uniqueID[7] = '\0';
+L63: 	}
+L64: 	resVal = GetValueFromNameValueList(&pdata, "errorCode");
+L65: 	if(resVal)
+L66: 	{
+L67: 		/*printf("AddPortMapping errorCode = '%s'\n", resVal);*/
+L68: 		ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L69: 		sscanf(resVal, "%d", &ret);
+L70: 	}
+L71: 	else
+L72: 	{
+L73: 		ret = UPNPCOMMAND_SUCCESS;
+L74: 	}
+L75: 	ClearNameValueList(&pdata);
+L76: 	free(AddPinholeArgs);
+L77: 	return ret;
+L78: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_AddPortMapping', 'LIBSPEC', False, ('constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*'))
+
+L01: LIBSPEC int
+L02: UPNP_AddPortMapping(const char * controlURL, const char * servicetype,
+L03:                     const char * extPort,
+L04: 					const char * inPort,
+L05: 					const char * inClient,
+L06: 					const char * desc,
+L07: 					const char * proto,
+L08:                     const char * remoteHost,
+L09:                     const char * leaseDuration)
+L10: {
+L11: 	struct UPNParg * AddPortMappingArgs;
+L12: 	char * buffer;
+L13: 	int bufsize;
+L14: 	struct NameValueParserData pdata;
+L15: 	const char * resVal;
+L16: 	int ret;
+L17: 
+L18: 	if(!inPort || !inClient || !proto || !extPort)
+L19: 		return UPNPCOMMAND_INVALID_ARGS;
+L20: 
+L21: 	AddPortMappingArgs = calloc(9, sizeof(struct UPNParg));
+L22: 	AddPortMappingArgs[0].elt = "NewRemoteHost";
+L23: 	AddPortMappingArgs[0].val = remoteHost;
+L24: 	AddPortMappingArgs[1].elt = "NewExternalPort";
+L25: 	AddPortMappingArgs[1].val = extPort;
+L26: 	AddPortMappingArgs[2].elt = "NewProtocol";
+L27: 	AddPortMappingArgs[2].val = proto;
+L28: 	AddPortMappingArgs[3].elt = "NewInternalPort";
+L29: 	AddPortMappingArgs[3].val = inPort;
+L30: 	AddPortMappingArgs[4].elt = "NewInternalClient";
+L31: 	AddPortMappingArgs[4].val = inClient;
+L32: 	AddPortMappingArgs[5].elt = "NewEnabled";
+L33: 	AddPortMappingArgs[5].val = "1";
+L34: 	AddPortMappingArgs[6].elt = "NewPortMappingDescription";
+L35: 	AddPortMappingArgs[6].val = desc?desc:"libminiupnpc";
+L36: 	AddPortMappingArgs[7].elt = "NewLeaseDuration";
+L37: 	AddPortMappingArgs[7].val = leaseDuration?leaseDuration:"0";
+L38: 	if(!(buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L39: 	                                "AddPortMapping", AddPortMappingArgs,
+L40: 	                                &bufsize))) {
+L41: 		free(AddPortMappingArgs);
+L42: 		return UPNPCOMMAND_HTTP_ERROR;
+L43: 	}
+L44: 	/*DisplayNameValueList(buffer, bufsize);*/
+L45: 	/*buffer[bufsize] = '\0';*/
+L46: 	/*puts(buffer);*/
+L47: 	ParseNameValue(buffer, bufsize, &pdata);
+L48: 	free(buffer); buffer = NULL;
+L49: 	resVal = GetValueFromNameValueList(&pdata, "errorCode");
+L50: 	if(resVal) {
+L51: 		/*printf("AddPortMapping errorCode = '%s'\n", resVal); */
+L52: 		ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L53: 		sscanf(resVal, "%d", &ret);
+L54: 	} else {
+L55: 		ret = UPNPCOMMAND_SUCCESS;
+L56: 	}
+L57: 	ClearNameValueList(&pdata);
+L58: 	free(AddPortMappingArgs);
+L59: 	return ret;
+L60: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_CheckPinholeWorking', 'LIBSPEC', False, ('constchar*', 'constchar*', 'constchar*', 'int*'))
+
+L01: LIBSPEC int
+L02: UPNP_CheckPinholeWorking(const char * controlURL, const char * servicetype,
+L03:                                  const char * uniqueID, int * isWorking)
+L04: {
+L05: 	struct NameValueParserData pdata;
+L06: 	struct UPNParg * CheckPinholeWorkingArgs;
+L07: 	char * buffer;
+L08: 	int bufsize;
+L09: 	char * p;
+L10: 	int ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L11: 
+L12: 	if(!uniqueID)
+L13: 		return UPNPCOMMAND_INVALID_ARGS;
+L14: 
+L15: 	CheckPinholeWorkingArgs = calloc(4, sizeof(struct UPNParg));
+L16: 	CheckPinholeWorkingArgs[0].elt = "UniqueID";
+L17: 	CheckPinholeWorkingArgs[0].val = uniqueID;
+L18: 	buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L19: 	                           "CheckPinholeWorking", CheckPinholeWorkingArgs, &bufsize);
+L20: 	if(!buffer)
+L21: 		return UPNPCOMMAND_HTTP_ERROR;
+L22: 	ParseNameValue(buffer, bufsize, &pdata);
+L23: 	free(buffer); buffer = NULL;
+L24: 
+L25: 	p = GetValueFromNameValueList(&pdata, "IsWorking");
+L26: 	if(p)
+L27: 	{
+L28: 		*isWorking=my_atoui(p);
+L29: 		ret = UPNPCOMMAND_SUCCESS;
+L30: 	}
+L31: 	else
+L32: 		*isWorking = 0;
+L33: 
+L34: 	p = GetValueFromNameValueList(&pdata, "errorCode");
+L35: 	if(p)
+L36: 	{
+L37: 		ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L38: 		sscanf(p, "%d", &ret);
+L39: 	}
+L40: 
+L41: 	ClearNameValueList(&pdata);
+L42: 	free(CheckPinholeWorkingArgs);
+L43: 	return ret;
+L44: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_DeletePinhole', 'LIBSPEC', False, ('constchar*', 'constchar*', 'constchar*'))
+
+L01: LIBSPEC int
+L02: UPNP_DeletePinhole(const char * controlURL, const char * servicetype, const char * uniqueID)
+L03: {
+L04: 	/*struct NameValueParserData pdata;*/
+L05: 	struct UPNParg * DeletePinholeArgs;
+L06: 	char * buffer;
+L07: 	int bufsize;
+L08: 	struct NameValueParserData pdata;
+L09: 	const char * resVal;
+L10: 	int ret;
+L11: 
+L12: 	if(!uniqueID)
+L13: 		return UPNPCOMMAND_INVALID_ARGS;
+L14: 
+L15: 	DeletePinholeArgs = calloc(2, sizeof(struct UPNParg));
+L16: 	DeletePinholeArgs[0].elt = "UniqueID";
+L17: 	DeletePinholeArgs[0].val = uniqueID;
+L18: 	buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L19: 	                           "DeletePinhole", DeletePinholeArgs, &bufsize);
+L20: 	if(!buffer)
+L21: 		return UPNPCOMMAND_HTTP_ERROR;
+L22: 	/*DisplayNameValueList(buffer, bufsize);*/
+L23: 	ParseNameValue(buffer, bufsize, &pdata);
+L24: 	free(buffer); buffer = NULL;
+L25: 	resVal = GetValueFromNameValueList(&pdata, "errorCode");
+L26: 	if(resVal)
+L27: 	{
+L28: 		ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L29: 		sscanf(resVal, "%d", &ret);
+L30: 	}
+L31: 	else
+L32: 	{
+L33: 		ret = UPNPCOMMAND_SUCCESS;
+L34: 	}
+L35: 	ClearNameValueList(&pdata);
+L36: 	free(DeletePinholeArgs);
+L37: 	return ret;
+L38: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_DeletePortMapping', 'LIBSPEC', False, ('constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*'))
+
+L01: LIBSPEC int
+L02: UPNP_DeletePortMapping(const char * controlURL, const char * servicetype,
+L03:                        const char * extPort, const char * proto,
+L04:                        const char * remoteHost)
+L05: {
+L06: 	/*struct NameValueParserData pdata;*/
+L07: 	struct UPNParg * DeletePortMappingArgs;
+L08: 	char * buffer;
+L09: 	int bufsize;
+L10: 	struct NameValueParserData pdata;
+L11: 	const char * resVal;
+L12: 	int ret;
+L13: 
+L14: 	if(!extPort || !proto)
+L15: 		return UPNPCOMMAND_INVALID_ARGS;
+L16: 
+L17: 	DeletePortMappingArgs = calloc(4, sizeof(struct UPNParg));
+L18: 	DeletePortMappingArgs[0].elt = "NewRemoteHost";
+L19: 	DeletePortMappingArgs[0].val = remoteHost;
+L20: 	DeletePortMappingArgs[1].elt = "NewExternalPort";
+L21: 	DeletePortMappingArgs[1].val = extPort;
+L22: 	DeletePortMappingArgs[2].elt = "NewProtocol";
+L23: 	DeletePortMappingArgs[2].val = proto;
+L24: 	if(!(buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L25: 	                               "DeletePortMapping",
+L26: 	                               DeletePortMappingArgs, &bufsize))) {
+L27: 		free(DeletePortMappingArgs);
+L28: 		return UPNPCOMMAND_HTTP_ERROR;
+L29: 	}
+L30: 	/*DisplayNameValueList(buffer, bufsize);*/
+L31: 	ParseNameValue(buffer, bufsize, &pdata);
+L32: 	free(buffer); buffer = NULL;
+L33: 	resVal = GetValueFromNameValueList(&pdata, "errorCode");
+L34: 	if(resVal) {
+L35: 		ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L36: 		sscanf(resVal, "%d", &ret);
+L37: 	} else {
+L38: 		ret = UPNPCOMMAND_SUCCESS;
+L39: 	}
+L40: 	ClearNameValueList(&pdata);
+L41: 	free(DeletePortMappingArgs);
+L42: 	return ret;
+L43: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_GetConnectionTypeInfo', 'LIBSPEC', False, ('constchar*', 'constchar*', 'char*'))
+
+L01: LIBSPEC int
+L02: UPNP_GetConnectionTypeInfo(const char * controlURL,
+L03:                            const char * servicetype,
+L04:                            char * connectionType)
+L05: {
+L06: 	struct NameValueParserData pdata;
+L07: 	char * buffer;
+L08: 	int bufsize;
+L09: 	char * p;
+L10: 	int ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L11: 
+L12: 	if(!connectionType)
+L13: 		return UPNPCOMMAND_INVALID_ARGS;
+L14: 
+L15: 	if(!(buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L16: 	                                "GetConnectionTypeInfo", 0, &bufsize))) {
+L17: 		return UPNPCOMMAND_HTTP_ERROR;
+L18: 	}
+L19: 	ParseNameValue(buffer, bufsize, &pdata);
+L20: 	free(buffer); buffer = NULL;
+L21: 	p = GetValueFromNameValueList(&pdata, "NewConnectionType");
+L22: 	/*p = GetValueFromNameValueList(&pdata, "NewPossibleConnectionTypes");*/
+L23: 	/* PossibleConnectionTypes will have several values.... */
+L24: 	if(p) {
+L25: 		strncpy(connectionType, p, 64 );
+L26: 		connectionType[63] = '\0';
+L27: 		ret = UPNPCOMMAND_SUCCESS;
+L28: 	} else
+L29: 		connectionType[0] = '\0';
+L30: 	p = GetValueFromNameValueList(&pdata, "errorCode");
+L31: 	if(p) {
+L32: 		ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L33: 		sscanf(p, "%d", &ret);
+L34: 	}
+L35: 	ClearNameValueList(&pdata);
+L36: 	return ret;
+L37: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_GetExternalIPAddress', 'LIBSPEC', False, ('constchar*', 'constchar*', 'char*'))
+
+L01: LIBSPEC int
+L02: UPNP_GetExternalIPAddress(const char * controlURL,
+L03:                           const char * servicetype,
+L04:                           char * extIpAdd)
+L05: {
+L06: 	struct NameValueParserData pdata;
+L07: 	char * buffer;
+L08: 	int bufsize;
+L09: 	char * p;
+L10: 	int ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L11: 
+L12: 	if(!extIpAdd || !controlURL || !servicetype)
+L13: 		return UPNPCOMMAND_INVALID_ARGS;
+L14: 
+L15: 	if(!(buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L16: 	                                "GetExternalIPAddress", 0, &bufsize))) {
+L17: 		return UPNPCOMMAND_HTTP_ERROR;
+L18: 	}
+L19: 	/*DisplayNameValueList(buffer, bufsize);*/
+L20: 	ParseNameValue(buffer, bufsize, &pdata);
+L21: 	free(buffer); buffer = NULL;
+L22: 	/*printf("external ip = %s\n", GetValueFromNameValueList(&pdata, "NewExternalIPAddress") );*/
+L23: 	p = GetValueFromNameValueList(&pdata, "NewExternalIPAddress");
+L24: 	if(p) {
+L25: 		strncpy(extIpAdd, p, 16 );
+L26: 		extIpAdd[15] = '\0';
+L27: 		ret = UPNPCOMMAND_SUCCESS;
+L28: 	} else
+L29: 		extIpAdd[0] = '\0';
+L30: 
+L31: 	p = GetValueFromNameValueList(&pdata, "errorCode");
+L32: 	if(p) {
+L33: 		ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L34: 		sscanf(p, "%d", &ret);
+L35: 	}
+L36: 
+L37: 	ClearNameValueList(&pdata);
+L38: 	return ret;
+L39: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_GetFirewallStatus', 'LIBSPEC', False, ('constchar*', 'constchar*', 'int*', 'int*'))
+
+L01: LIBSPEC int
+L02: UPNP_GetFirewallStatus(const char * controlURL,
+L03: 				const char * servicetype,
+L04: 				int * firewallEnabled,
+L05: 				int * inboundPinholeAllowed)
+L06: {
+L07: 	struct NameValueParserData pdata;
+L08: 	char * buffer;
+L09: 	int bufsize;
+L10: 	char * fe, *ipa, *p;
+L11: 	int ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L12: 
+L13: 	if(!firewallEnabled && !inboundPinholeAllowed)
+L14: 		return UPNPCOMMAND_INVALID_ARGS;
+L15: 
+L16: 	buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L17: 	                           "GetFirewallStatus", 0, &bufsize);
+L18: 	if(!buffer) {
+L19: 		return UPNPCOMMAND_HTTP_ERROR;
+L20: 	}
+L21: 	ParseNameValue(buffer, bufsize, &pdata);
+L22: 	free(buffer); buffer = NULL;
+L23: 	fe = GetValueFromNameValueList(&pdata, "FirewallEnabled");
+L24: 	ipa = GetValueFromNameValueList(&pdata, "InboundPinholeAllowed");
+L25: 	if(ipa && fe)
+L26: 		ret = UPNPCOMMAND_SUCCESS;
+L27: 	if(fe)
+L28: 		*firewallEnabled = my_atoui(fe);
+L29: 	/*else
+L30: 		*firewallEnabled = 0;*/
+L31: 	if(ipa)
+L32: 		*inboundPinholeAllowed = my_atoui(ipa);
+L33: 	/*else
+L34: 		*inboundPinholeAllowed = 0;*/
+L35: 	p = GetValueFromNameValueList(&pdata, "errorCode");
+L36: 	if(p)
+L37: 	{
+L38: 		ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L39: 		sscanf(p, "%d", &ret);
+L40: 	}
+L41: 	ClearNameValueList(&pdata);
+L42: 	return ret;
+L43: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_GetGenericPortMappingEntry', 'LIBSPEC', False, ('constchar*', 'constchar*', 'constchar*', 'char*', 'char*', 'char*', 'char*', 'char*', 'char*', 'char*', 'char*'))
+
+L01: LIBSPEC int
+L02: UPNP_GetGenericPortMappingEntry(const char * controlURL,
+L03:                                 const char * servicetype,
+L04: 							 const char * index,
+L05: 							 char * extPort,
+L06: 							 char * intClient,
+L07: 							 char * intPort,
+L08: 							 char * protocol,
+L09: 							 char * desc,
+L10: 							 char * enabled,
+L11: 							 char * rHost,
+L12: 							 char * duration)
+L13: {
+L14: 	struct NameValueParserData pdata;
+L15: 	struct UPNParg * GetPortMappingArgs;
+L16: 	char * buffer;
+L17: 	int bufsize;
+L18: 	char * p;
+L19: 	int r = UPNPCOMMAND_UNKNOWN_ERROR;
+L20: 	if(!index)
+L21: 		return UPNPCOMMAND_INVALID_ARGS;
+L22: 	intClient[0] = '\0';
+L23: 	intPort[0] = '\0';
+L24: 	GetPortMappingArgs = calloc(2, sizeof(struct UPNParg));
+L25: 	GetPortMappingArgs[0].elt = "NewPortMappingIndex";
+L26: 	GetPortMappingArgs[0].val = index;
+L27: 	if(!(buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L28: 	                               "GetGenericPortMappingEntry",
+L29: 	                               GetPortMappingArgs, &bufsize))) {
+L30: 		free(GetPortMappingArgs);
+L31: 		return UPNPCOMMAND_HTTP_ERROR;
+L32: 	}
+L33: 	ParseNameValue(buffer, bufsize, &pdata);
+L34: 	free(buffer); buffer = NULL;
+L35: 
+L36: 	p = GetValueFromNameValueList(&pdata, "NewRemoteHost");
+L37: 	if(p && rHost)
+L38: 	{
+L39: 		strncpy(rHost, p, 64);
+L40: 		rHost[63] = '\0';
+L41: 	}
+L42: 	p = GetValueFromNameValueList(&pdata, "NewExternalPort");
+L43: 	if(p && extPort)
+L44: 	{
+L45: 		strncpy(extPort, p, 6);
+L46: 		extPort[5] = '\0';
+L47: 		r = UPNPCOMMAND_SUCCESS;
+L48: 	}
+L49: 	p = GetValueFromNameValueList(&pdata, "NewProtocol");
+L50: 	if(p && protocol)
+L51: 	{
+L52: 		strncpy(protocol, p, 4);
+L53: 		protocol[3] = '\0';
+L54: 	}
+L55: 	p = GetValueFromNameValueList(&pdata, "NewInternalClient");
+L56: 	if(p && intClient)
+L57: 	{
+L58: 		strncpy(intClient, p, 16);
+L59: 		intClient[15] = '\0';
+L60: 		r = 0;
+L61: 	}
+L62: 	p = GetValueFromNameValueList(&pdata, "NewInternalPort");
+L63: 	if(p && intPort)
+L64: 	{
+L65: 		strncpy(intPort, p, 6);
+L66: 		intPort[5] = '\0';
+L67: 	}
+L68: 	p = GetValueFromNameValueList(&pdata, "NewEnabled");
+L69: 	if(p && enabled)
+L70: 	{
+L71: 		strncpy(enabled, p, 4);
+L72: 		enabled[3] = '\0';
+L73: 	}
+L74: 	p = GetValueFromNameValueList(&pdata, "NewPortMappingDescription");
+L75: 	if(p && desc)
+L76: 	{
+L77: 		strncpy(desc, p, 80);
+L78: 		desc[79] = '\0';
+L79: 	}
+L80: 	p = GetValueFromNameValueList(&pdata, "NewLeaseDuration");
+L81: 	if(p && duration)
+L82: 	{
+L83: 		strncpy(duration, p, 16);
+L84: 		duration[15] = '\0';
+L85: 	}
+L86: 	p = GetValueFromNameValueList(&pdata, "errorCode");
+L87: 	if(p) {
+L88: 		r = UPNPCOMMAND_UNKNOWN_ERROR;
+L89: 		sscanf(p, "%d", &r);
+L90: 	}
+L91: 	ClearNameValueList(&pdata);
+L92: 	free(GetPortMappingArgs);
+L93: 	return r;
+L94: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_GetLinkLayerMaxBitRates', 'LIBSPEC', False, ('constchar*', 'constchar*', 'unsigned int*', 'unsigned int*'))
+
+L01: LIBSPEC int
+L02: UPNP_GetLinkLayerMaxBitRates(const char * controlURL,
+L03:                              const char * servicetype,
+L04:                              unsigned int * bitrateDown,
+L05:                              unsigned int * bitrateUp)
+L06: {
+L07: 	struct NameValueParserData pdata;
+L08: 	char * buffer;
+L09: 	int bufsize;
+L10: 	int ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L11: 	char * down;
+L12: 	char * up;
+L13: 	char * p;
+L14: 
+L15: 	if(!bitrateDown && !bitrateUp)
+L16: 		return UPNPCOMMAND_INVALID_ARGS;
+L17: 
+L18: 	/* shouldn't we use GetCommonLinkProperties ? */
+L19: 	if(!(buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L20: 	                                "GetCommonLinkProperties", 0, &bufsize))) {
+L21: 	                              /*"GetLinkLayerMaxBitRates", 0, &bufsize);*/
+L22: 		return UPNPCOMMAND_HTTP_ERROR;
+L23: 	}
+L24: 	/*DisplayNameValueList(buffer, bufsize);*/
+L25: 	ParseNameValue(buffer, bufsize, &pdata);
+L26: 	free(buffer); buffer = NULL;
+L27: 	/*down = GetValueFromNameValueList(&pdata, "NewDownstreamMaxBitRate");*/
+L28: 	/*up = GetValueFromNameValueList(&pdata, "NewUpstreamMaxBitRate");*/
+L29: 	down = GetValueFromNameValueList(&pdata, "NewLayer1DownstreamMaxBitRate");
+L30: 	up = GetValueFromNameValueList(&pdata, "NewLayer1UpstreamMaxBitRate");
+L31: 	/*GetValueFromNameValueList(&pdata, "NewWANAccessType");*/
+L32: 	/*GetValueFromNameValueList(&pdata, "NewPhysicalLinkStatus");*/
+L33: 	if(down && up)
+L34: 		ret = UPNPCOMMAND_SUCCESS;
+L35: 
+L36: 	if(bitrateDown) {
+L37: 		if(down)
+L38: 			sscanf(down,"%u",bitrateDown);
+L39: 		else
+L40: 			*bitrateDown = 0;
+L41: 	}
+L42: 
+L43: 	if(bitrateUp) {
+L44: 		if(up)
+L45: 			sscanf(up,"%u",bitrateUp);
+L46: 		else
+L47: 			*bitrateUp = 0;
+L48: 	}
+L49: 	p = GetValueFromNameValueList(&pdata, "errorCode");
+L50: 	if(p) {
+L51: 		ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L52: 		sscanf(p, "%d", &ret);
+L53: 	}
+L54: 	ClearNameValueList(&pdata);
+L55: 	return ret;
+L56: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_GetListOfPortMappings', 'LIBSPEC', False, ('constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*', 'struct PortMappingParserData*'))
+
+L01: LIBSPEC int
+L02: UPNP_GetListOfPortMappings(const char * controlURL,
+L03:                            const char * servicetype,
+L04:                            const char * startPort,
+L05:                            const char * endPort,
+L06:                            const char * protocol,
+L07:                            const char * numberOfPorts,
+L08:                            struct PortMappingParserData * data)
+L09: {
+L10: 	struct NameValueParserData pdata;
+L11: 	struct UPNParg * GetListOfPortMappingsArgs;
+L12: 	const char * p;
+L13: 	char * buffer;
+L14: 	int bufsize;
+L15: 	int ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L16: 
+L17: 	if(!startPort || !endPort || !protocol)
+L18: 		return UPNPCOMMAND_INVALID_ARGS;
+L19: 
+L20: 	GetListOfPortMappingsArgs = calloc(6, sizeof(struct UPNParg));
+L21: 	GetListOfPortMappingsArgs[0].elt = "NewStartPort";
+L22: 	GetListOfPortMappingsArgs[0].val = startPort;
+L23: 	GetListOfPortMappingsArgs[1].elt = "NewEndPort";
+L24: 	GetListOfPortMappingsArgs[1].val = endPort;
+L25: 	GetListOfPortMappingsArgs[2].elt = "NewProtocol";
+L26: 	GetListOfPortMappingsArgs[2].val = protocol;
+L27: 	GetListOfPortMappingsArgs[3].elt = "NewManage";
+L28: 	GetListOfPortMappingsArgs[3].val = "1";
+L29: 	GetListOfPortMappingsArgs[4].elt = "NewNumberOfPorts";
+L30: 	GetListOfPortMappingsArgs[4].val = numberOfPorts?numberOfPorts:"1000";
+L31: 
+L32: 	if(!(buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L33: 	                                "GetListOfPortMappings",
+L34: 	                                GetListOfPortMappingsArgs, &bufsize))) {
+L35: 		free(GetListOfPortMappingsArgs);
+L36: 		return UPNPCOMMAND_HTTP_ERROR;
+L37: 	}
+L38: 	free(GetListOfPortMappingsArgs);
+L39: 
+L40: 	/*DisplayNameValueList(buffer, bufsize);*/
+L41: 	ParseNameValue(buffer, bufsize, &pdata);
+L42: 	free(buffer); buffer = NULL;
+L43: 
+L44: 	/*p = GetValueFromNameValueList(&pdata, "NewPortListing");*/
+L45: 	/*if(p) {
+L46: 		printf("NewPortListing : %s\n", p);
+L47: 	}*/
+L48: 	/*printf("NewPortListing(%d chars) : %s\n",
+L49: 	       pdata.portListingLength, pdata.portListing);*/
+L50: 	if(pdata.portListing)
+L51: 	{
+L52: 		/*struct PortMapping * pm;
+L53: 		int i = 0;*/
+L54: 		ParsePortListing(pdata.portListing, pdata.portListingLength,
+L55: 		                 data);
+L56: 		ret = UPNPCOMMAND_SUCCESS;
+L57: 		/*
+L58: 		for(pm = data->head.lh_first; pm != NULL; pm = pm->entries.le_next)
+L59: 		{
+L60: 			printf("%2d %s %5hu->%s:%-5hu '%s' '%s'\n",
+L61: 			       i, pm->protocol, pm->externalPort, pm->internalClient,
+L62: 			       pm->internalPort,
+L63: 			       pm->description, pm->remoteHost);
+L64: 			i++;
+L65: 		}
+L66: 		*/
+L67: 		/*FreePortListing(&data);*/
+L68: 	}
+L69: 
+L70: 	p = GetValueFromNameValueList(&pdata, "errorCode");
+L71: 	if(p) {
+L72: 		ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L73: 		sscanf(p, "%d", &ret);
+L74: 	}
+L75: 	ClearNameValueList(&pdata);
+L76: 
+L77: 	/*printf("%.*s", bufsize, buffer);*/
+L78: 
+L79: 	return ret;
+L80: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_GetOutboundPinholeTimeout', 'LIBSPEC', False, ('constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*', 'int*'))
+
+L01: LIBSPEC int
+L02: UPNP_GetOutboundPinholeTimeout(const char * controlURL, const char * servicetype,
+L03:                     const char * remoteHost,
+L04:                     const char * remotePort,
+L05:                     const char * intClient,
+L06:                     const char * intPort,
+L07:                     const char * proto,
+L08:                     int * opTimeout)
+L09: {
+L10: 	struct UPNParg * GetOutboundPinholeTimeoutArgs;
+L11: 	char * buffer;
+L12: 	int bufsize;
+L13: 	struct NameValueParserData pdata;
+L14: 	const char * resVal;
+L15: 	char * p;
+L16: 	int ret;
+L17: 
+L18: 	if(!intPort || !intClient || !proto || !remotePort || !remoteHost)
+L19: 		return UPNPCOMMAND_INVALID_ARGS;
+L20: 
+L21: 	GetOutboundPinholeTimeoutArgs = calloc(6, sizeof(struct UPNParg));
+L22: 	GetOutboundPinholeTimeoutArgs[0].elt = "RemoteHost";
+L23: 	GetOutboundPinholeTimeoutArgs[0].val = remoteHost;
+L24: 	GetOutboundPinholeTimeoutArgs[1].elt = "RemotePort";
+L25: 	GetOutboundPinholeTimeoutArgs[1].val = remotePort;
+L26: 	GetOutboundPinholeTimeoutArgs[2].elt = "Protocol";
+L27: 	GetOutboundPinholeTimeoutArgs[2].val = proto;
+L28: 	GetOutboundPinholeTimeoutArgs[3].elt = "InternalPort";
+L29: 	GetOutboundPinholeTimeoutArgs[3].val = intPort;
+L30: 	GetOutboundPinholeTimeoutArgs[4].elt = "InternalClient";
+L31: 	GetOutboundPinholeTimeoutArgs[4].val = intClient;
+L32: 	buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L33: 	                           "GetOutboundPinholeTimeout", GetOutboundPinholeTimeoutArgs, &bufsize);
+L34: 	if(!buffer)
+L35: 		return UPNPCOMMAND_HTTP_ERROR;
+L36: 	ParseNameValue(buffer, bufsize, &pdata);
+L37: 	free(buffer); buffer = NULL;
+L38: 	resVal = GetValueFromNameValueList(&pdata, "errorCode");
+L39: 	if(resVal)
+L40: 	{
+L41: 		ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L42: 		sscanf(resVal, "%d", &ret);
+L43: 	}
+L44: 	else
+L45: 	{
+L46: 		ret = UPNPCOMMAND_SUCCESS;
+L47: 		p = GetValueFromNameValueList(&pdata, "OutboundPinholeTimeout");
+L48: 		if(p)
+L49: 			*opTimeout = my_atoui(p);
+L50: 	}
+L51: 	ClearNameValueList(&pdata);
+L52: 	free(GetOutboundPinholeTimeoutArgs);
+L53: 	return ret;
+L54: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_GetPinholePackets', 'LIBSPEC', False, ('constchar*', 'constchar*', 'constchar*', 'int*'))
+
+L01: LIBSPEC int
+L02: UPNP_GetPinholePackets(const char * controlURL, const char * servicetype,
+L03:                                  const char * uniqueID, int * packets)
+L04: {
+L05: 	struct NameValueParserData pdata;
+L06: 	struct UPNParg * GetPinholePacketsArgs;
+L07: 	char * buffer;
+L08: 	int bufsize;
+L09: 	char * p;
+L10: 	int ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L11: 
+L12: 	if(!uniqueID)
+L13: 		return UPNPCOMMAND_INVALID_ARGS;
+L14: 
+L15: 	GetPinholePacketsArgs = calloc(4, sizeof(struct UPNParg));
+L16: 	GetPinholePacketsArgs[0].elt = "UniqueID";
+L17: 	GetPinholePacketsArgs[0].val = uniqueID;
+L18: 	buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L19: 	                           "GetPinholePackets", GetPinholePacketsArgs, &bufsize);
+L20: 	if(!buffer)
+L21: 		return UPNPCOMMAND_HTTP_ERROR;
+L22: 	ParseNameValue(buffer, bufsize, &pdata);
+L23: 	free(buffer); buffer = NULL;
+L24: 
+L25: 	p = GetValueFromNameValueList(&pdata, "PinholePackets");
+L26: 	if(p)
+L27: 	{
+L28: 		*packets=my_atoui(p);
+L29: 		ret = UPNPCOMMAND_SUCCESS;
+L30: 	}
+L31: 
+L32: 	p = GetValueFromNameValueList(&pdata, "errorCode");
+L33: 	if(p)
+L34: 	{
+L35: 		ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L36: 		sscanf(p, "%d", &ret);
+L37: 	}
+L38: 
+L39: 	ClearNameValueList(&pdata);
+L40: 	free(GetPinholePacketsArgs);
+L41: 	return ret;
+L42: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_GetPortMappingNumberOfEntries', 'LIBSPEC', False, ('constchar*', 'constchar*', 'unsigned int*'))
+
+L01: LIBSPEC int
+L02: UPNP_GetPortMappingNumberOfEntries(const char * controlURL,
+L03:                                    const char * servicetype,
+L04:                                    unsigned int * numEntries)
+L05: {
+L06:  	struct NameValueParserData pdata;
+L07:  	char * buffer;
+L08:  	int bufsize;
+L09:  	char* p;
+L10: 	int ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L11:  	if(!(buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L12: 	                                "GetPortMappingNumberOfEntries", 0,
+L13: 	                                &bufsize))) {
+L14: 		return UPNPCOMMAND_HTTP_ERROR;
+L15: 	}
+L16: #ifdef DEBUG
+L17: 	DisplayNameValueList(buffer, bufsize);
+L18: #endif
+L19:  	ParseNameValue(buffer, bufsize, &pdata);
+L20: 	free(buffer); buffer = NULL;
+L21: 
+L22:  	p = GetValueFromNameValueList(&pdata, "NewPortMappingNumberOfEntries");
+L23:  	if(numEntries && p) {
+L24: 		*numEntries = 0;
+L25:  		sscanf(p, "%u", numEntries);
+L26: 		ret = UPNPCOMMAND_SUCCESS;
+L27:  	}
+L28: 
+L29: 	p = GetValueFromNameValueList(&pdata, "errorCode");
+L30: 	if(p) {
+L31: 		ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L32: 		sscanf(p, "%d", &ret);
+L33: 	}
+L34: 
+L35:  	ClearNameValueList(&pdata);
+L36: 	return ret;
+L37: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_GetSpecificPortMappingEntry', 'LIBSPEC', False, ('constchar*', 'constchar*', 'constchar*', 'constchar*', 'char*', 'char*', 'char*', 'char*', 'char*'))
+
+L01: LIBSPEC int
+L02: UPNP_GetSpecificPortMappingEntry(const char * controlURL,
+L03:                                  const char * servicetype,
+L04:                                  const char * extPort,
+L05: 							     const char * proto,
+L06:                                  char * intClient,
+L07:                                  char * intPort,
+L08:                                  char * desc,
+L09:                                  char * enabled,
+L10:                                  char * leaseDuration)
+L11: {
+L12: 	struct NameValueParserData pdata;
+L13: 	struct UPNParg * GetPortMappingArgs;
+L14: 	char * buffer;
+L15: 	int bufsize;
+L16: 	char * p;
+L17: 	int ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L18: 
+L19: 	if(!intPort || !intClient || !extPort || !proto)
+L20: 		return UPNPCOMMAND_INVALID_ARGS;
+L21: 
+L22: 	GetPortMappingArgs = calloc(4, sizeof(struct UPNParg));
+L23: 	GetPortMappingArgs[0].elt = "NewRemoteHost";
+L24: 	/* TODO : add remote host ? */
+L25: 	GetPortMappingArgs[1].elt = "NewExternalPort";
+L26: 	GetPortMappingArgs[1].val = extPort;
+L27: 	GetPortMappingArgs[2].elt = "NewProtocol";
+L28: 	GetPortMappingArgs[2].val = proto;
+L29: 	if(!(buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L30: 	                                "GetSpecificPortMappingEntry",
+L31: 	                                GetPortMappingArgs, &bufsize))) {
+L32: 		free(GetPortMappingArgs);
+L33: 		return UPNPCOMMAND_HTTP_ERROR;
+L34: 	}
+L35: 	/*DisplayNameValueList(buffer, bufsize);*/
+L36: 	ParseNameValue(buffer, bufsize, &pdata);
+L37: 	free(buffer); buffer = NULL;
+L38: 
+L39: 	p = GetValueFromNameValueList(&pdata, "NewInternalClient");
+L40: 	if(p) {
+L41: 		strncpy(intClient, p, 16);
+L42: 		intClient[15] = '\0';
+L43: 		ret = UPNPCOMMAND_SUCCESS;
+L44: 	} else
+L45: 		intClient[0] = '\0';
+L46: 
+L47: 	p = GetValueFromNameValueList(&pdata, "NewInternalPort");
+L48: 	if(p) {
+L49: 		strncpy(intPort, p, 6);
+L50: 		intPort[5] = '\0';
+L51: 	} else
+L52: 		intPort[0] = '\0';
+L53: 
+L54: 	p = GetValueFromNameValueList(&pdata, "NewEnabled");
+L55: 	if(p && enabled) {
+L56: 		strncpy(enabled, p, 4);
+L57: 		enabled[3] = '\0';
+L58: 	}
+L59: 
+L60: 	p = GetValueFromNameValueList(&pdata, "NewPortMappingDescription");
+L61: 	if(p && desc) {
+L62: 		strncpy(desc, p, 80);
+L63: 		desc[79] = '\0';
+L64: 	}
+L65: 
+L66: 	p = GetValueFromNameValueList(&pdata, "NewLeaseDuration");
+L67: 	if(p && leaseDuration)
+L68: 	{
+L69: 		strncpy(leaseDuration, p, 16);
+L70: 		leaseDuration[15] = '\0';
+L71: 	}
+L72: 
+L73: 	p = GetValueFromNameValueList(&pdata, "errorCode");
+L74: 	if(p) {
+L75: 		ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L76: 		sscanf(p, "%d", &ret);
+L77: 	}
+L78: 
+L79: 	ClearNameValueList(&pdata);
+L80: 	free(GetPortMappingArgs);
+L81: 	return ret;
+L82: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_GetStatusInfo', 'LIBSPEC', False, ('constchar*', 'constchar*', 'char*', 'unsigned int*', 'char*'))
+
+L01: LIBSPEC int
+L02: UPNP_GetStatusInfo(const char * controlURL,
+L03: 				const char * servicetype,
+L04: 				char * status,
+L05: 				unsigned int * uptime,
+L06: 				char * lastconnerror)
+L07: {
+L08: 	struct NameValueParserData pdata;
+L09: 	char * buffer;
+L10: 	int bufsize;
+L11: 	char * p;
+L12: 	char * up;
+L13: 	char * err;
+L14: 	int ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L15: 
+L16: 	if(!status && !uptime)
+L17: 		return UPNPCOMMAND_INVALID_ARGS;
+L18: 
+L19: 	if(!(buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L20: 	                                "GetStatusInfo", 0, &bufsize))) {
+L21: 		return UPNPCOMMAND_HTTP_ERROR;
+L22: 	}
+L23: 	ParseNameValue(buffer, bufsize, &pdata);
+L24: 	/*DisplayNameValueList(buffer, bufsize);*/
+L25: 	free(buffer); buffer = NULL;
+L26: 	up = GetValueFromNameValueList(&pdata, "NewUptime");
+L27: 	p = GetValueFromNameValueList(&pdata, "NewConnectionStatus");
+L28: 	err = GetValueFromNameValueList(&pdata, "NewLastConnectionError");
+L29: 	if(p && up)
+L30: 	  ret = UPNPCOMMAND_SUCCESS;
+L31: 
+L32: 	if(status) {
+L33: 		if(p){
+L34: 			strncpy(status, p, 64 );
+L35: 			status[63] = '\0';
+L36: 		}else
+L37: 			status[0]= '\0';
+L38: 	}
+L39: 
+L40: 	if(uptime) {
+L41: 		if(up)
+L42: 			sscanf(up,"%u",uptime);
+L43: 		else
+L44: 			uptime = 0;
+L45: 	}
+L46: 
+L47: 	if(lastconnerror) {
+L48: 		if(err) {
+L49: 			strncpy(lastconnerror, err, 64 );
+L50: 			lastconnerror[63] = '\0';
+L51: 		} else
+L52: 			lastconnerror[0] = '\0';
+L53: 	}
+L54: 
+L55: 	p = GetValueFromNameValueList(&pdata, "errorCode");
+L56: 	if(p) {
+L57: 		ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L58: 		sscanf(p, "%d", &ret);
+L59: 	}
+L60: 	ClearNameValueList(&pdata);
+L61: 	return ret;
+L62: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_GetTotalBytesReceived', 'LIBSPEC', False, ('constchar*', 'constchar*'))
+
+L01: LIBSPEC UNSIGNED_INTEGER
+L02: UPNP_GetTotalBytesReceived(const char * controlURL,
+L03: 						const char * servicetype)
+L04: {
+L05: 	struct NameValueParserData pdata;
+L06: 	char * buffer;
+L07: 	int bufsize;
+L08: 	unsigned int r = 0;
+L09: 	char * p;
+L10: 	if(!(buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L11: 	                                "GetTotalBytesReceived", 0, &bufsize))) {
+L12: 		return UPNPCOMMAND_HTTP_ERROR;
+L13: 	}
+L14: 	ParseNameValue(buffer, bufsize, &pdata);
+L15: 	/*DisplayNameValueList(buffer, bufsize);*/
+L16: 	free(buffer); buffer = NULL;
+L17: 	p = GetValueFromNameValueList(&pdata, "NewTotalBytesReceived");
+L18: 	r = my_atoui(p);
+L19: 	ClearNameValueList(&pdata);
+L20: 	return r;
+L21: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_GetTotalBytesSent', 'LIBSPEC', False, ('constchar*', 'constchar*'))
+
+L01: LIBSPEC UNSIGNED_INTEGER
+L02: UPNP_GetTotalBytesSent(const char * controlURL,
+L03: 					const char * servicetype)
+L04: {
+L05: 	struct NameValueParserData pdata;
+L06: 	char * buffer;
+L07: 	int bufsize;
+L08: 	unsigned int r = 0;
+L09: 	char * p;
+L10: 	if(!(buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L11: 	                                "GetTotalBytesSent", 0, &bufsize))) {
+L12: 		return UPNPCOMMAND_HTTP_ERROR;
+L13: 	}
+L14: 	ParseNameValue(buffer, bufsize, &pdata);
+L15: 	/*DisplayNameValueList(buffer, bufsize);*/
+L16: 	free(buffer); buffer = NULL;
+L17: 	p = GetValueFromNameValueList(&pdata, "NewTotalBytesSent");
+L18: 	r = my_atoui(p);
+L19: 	ClearNameValueList(&pdata);
+L20: 	return r;
+L21: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_GetTotalPacketsReceived', 'LIBSPEC', False, ('constchar*', 'constchar*'))
+
+L01: LIBSPEC UNSIGNED_INTEGER
+L02: UPNP_GetTotalPacketsReceived(const char * controlURL,
+L03: 						const char * servicetype)
+L04: {
+L05: 	struct NameValueParserData pdata;
+L06: 	char * buffer;
+L07: 	int bufsize;
+L08: 	unsigned int r = 0;
+L09: 	char * p;
+L10: 	if(!(buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L11: 	                                "GetTotalPacketsReceived", 0, &bufsize))) {
+L12: 		return UPNPCOMMAND_HTTP_ERROR;
+L13: 	}
+L14: 	ParseNameValue(buffer, bufsize, &pdata);
+L15: 	/*DisplayNameValueList(buffer, bufsize);*/
+L16: 	free(buffer); buffer = NULL;
+L17: 	p = GetValueFromNameValueList(&pdata, "NewTotalPacketsReceived");
+L18: 	r = my_atoui(p);
+L19: 	ClearNameValueList(&pdata);
+L20: 	return r;
+L21: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_GetTotalPacketsSent', 'LIBSPEC', False, ('constchar*', 'constchar*'))
+
+L01: LIBSPEC UNSIGNED_INTEGER
+L02: UPNP_GetTotalPacketsSent(const char * controlURL,
+L03: 						const char * servicetype)
+L04: {
+L05: 	struct NameValueParserData pdata;
+L06: 	char * buffer;
+L07: 	int bufsize;
+L08: 	unsigned int r = 0;
+L09: 	char * p;
+L10: 	if(!(buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L11: 	                                "GetTotalPacketsSent", 0, &bufsize))) {
+L12: 		return UPNPCOMMAND_HTTP_ERROR;
+L13: 	}
+L14: 	ParseNameValue(buffer, bufsize, &pdata);
+L15: 	/*DisplayNameValueList(buffer, bufsize);*/
+L16: 	free(buffer); buffer = NULL;
+L17: 	p = GetValueFromNameValueList(&pdata, "NewTotalPacketsSent");
+L18: 	r = my_atoui(p);
+L19: 	ClearNameValueList(&pdata);
+L20: 	return r;
+L21: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpcommands.c::('func', 'UPNP_UpdatePinhole', 'LIBSPEC', False, ('constchar*', 'constchar*', 'constchar*', 'constchar*'))
+
+L01: LIBSPEC int
+L02: UPNP_UpdatePinhole(const char * controlURL, const char * servicetype,
+L03:                     const char * uniqueID,
+L04:                     const char * leaseTime)
+L05: {
+L06: 	struct UPNParg * UpdatePinholeArgs;
+L07: 	char * buffer;
+L08: 	int bufsize;
+L09: 	struct NameValueParserData pdata;
+L10: 	const char * resVal;
+L11: 	int ret;
+L12: 
+L13: 	if(!uniqueID || !leaseTime)
+L14: 		return UPNPCOMMAND_INVALID_ARGS;
+L15: 
+L16: 	UpdatePinholeArgs = calloc(3, sizeof(struct UPNParg));
+L17: 	UpdatePinholeArgs[0].elt = "UniqueID";
+L18: 	UpdatePinholeArgs[0].val = uniqueID;
+L19: 	UpdatePinholeArgs[1].elt = "NewLeaseTime";
+L20: 	UpdatePinholeArgs[1].val = leaseTime;
+L21: 	buffer = simpleUPnPcommand(-1, controlURL, servicetype,
+L22: 	                           "UpdatePinhole", UpdatePinholeArgs, &bufsize);
+L23: 	if(!buffer)
+L24: 		return UPNPCOMMAND_HTTP_ERROR;
+L25: 	ParseNameValue(buffer, bufsize, &pdata);
+L26: 	free(buffer); buffer = NULL;
+L27: 	resVal = GetValueFromNameValueList(&pdata, "errorCode");
+L28: 	if(resVal)
+L29: 	{
+L30: 		/*printf("AddPortMapping errorCode = '%s'\n", resVal); */
+L31: 		ret = UPNPCOMMAND_UNKNOWN_ERROR;
+L32: 		sscanf(resVal, "%d", &ret);
+L33: 	}
+L34: 	else
+L35: 	{
+L36: 		ret = UPNPCOMMAND_SUCCESS;
+L37: 	}
+L38: 	ClearNameValueList(&pdata);
+L39: 	free(UpdatePinholeArgs);
+L40: 	return ret;
+L41: }
+
+## Caller level 4
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniupnpc.c::('func', 'UPNPIGD_IsConnected', 'int', False, ('struct UPNPUrls*', 'struct IGDdatas*'))
+
+L01: int
+L02: UPNPIGD_IsConnected(struct UPNPUrls * urls, struct IGDdatas * data)
+L03: {
+L04: 	char status[64];
+L05: 	unsigned int uptime;
+L06: 	status[0] = '\0';
+L07: 	UPNP_GetStatusInfo(urls->controlURL, data->first.servicetype,
+L08: 	                   status, &uptime, NULL);
+L09: 	if(0 == strcmp("Connected", status))
+L10: 	{
+L11: 		return 1;
+L12: 	}
+L13: 	else
+L14: 		return 0;
+L15: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniupnpc.c::('func', 'UPNP_GetIGDFromUrl', 'int', False, ('constchar*', 'struct UPNPUrls*', 'struct IGDdatas*', 'char*', 'int'))
+
+L01: int
+L02: UPNP_GetIGDFromUrl(const char * rootdescurl,
+L03:                    struct UPNPUrls * urls,
+L04:                    struct IGDdatas * data,
+L05:                    char * lanaddr, int lanaddrlen)
+L06: {
+L07: 	char * descXML;
+L08: 	int descXMLsize = 0;
+L09: 	descXML = miniwget_getaddr(rootdescurl, &descXMLsize,
+L10: 	   	                       lanaddr, lanaddrlen, 0);
+L11: 	if(descXML) {
+L12: 		memset(data, 0, sizeof(struct IGDdatas));
+L13: 		memset(urls, 0, sizeof(struct UPNPUrls));
+L14: 		parserootdesc(descXML, descXMLsize, data);
+L15: 		free(descXML);
+L16: 		descXML = NULL;
+L17: 		GetUPNPUrls(urls, data, rootdescurl, 0);
+L18: 		return 1;
+L19: 	} else {
+L20: 		return 0;
+L21: 	}
+L22: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniupnpc.c::('func', 'UPNP_GetValidIGD', 'LIBSPEC', False, ('struct UPNPDev*', 'struct UPNPUrls*', 'struct IGDdatas*', 'char*', 'int'))
+
+L001: LIBSPEC int
+L002: UPNP_GetValidIGD(struct UPNPDev * devlist,
+L003:                  struct UPNPUrls * urls,
+L004: 				 struct IGDdatas * data,
+L005: 				 char * lanaddr, int lanaddrlen)
+L006: {
+L007: 	struct xml_desc {
+L008: 		char * xml;
+L009: 		int size;
+L010: 	} * desc = NULL;
+L011: 	struct UPNPDev * dev;
+L012: 	int ndev = 0;
+L013: 	int i;
+L014: 	int state = -1; /* state 1 : IGD connected. State 2 : IGD. State 3 : anything */
+L015: 	if(!devlist)
+L016: 	{
+L017: #ifdef DEBUG
+L018: 		printf("Empty devlist\n");
+L019: #endif
+L020: 		return 0;
+L021: 	}
+L022: 	for(dev = devlist; dev; dev = dev->pNext)
+L023: 		ndev++;
+L024: 	if(ndev > 0)
+L025: 	{
+L026: 		desc = calloc(ndev, sizeof(struct xml_desc));
+L027: 		if(!desc)
+L028: 			return -1; /* memory allocation error */
+L029: 	}
+L030: 	for(state = 1; state <= 3; state++)
+L031: 	{
+L032: 		for(dev = devlist, i = 0; dev; dev = dev->pNext, i++)
+L033: 		{
+L034: 			/* we should choose an internet gateway device.
+L035: 		 	* with st == urn:schemas-upnp-org:device:InternetGatewayDevice:1 */
+L036: 			if(state == 1)
+L037: 			{
+L038: 				desc[i].xml = miniwget_getaddr(dev->descURL, &(desc[i].size),
+L039: 				   	                           lanaddr, lanaddrlen,
+L040: 				                               dev->scope_id);
+L041: #ifdef DEBUG
+L042: 				if(!desc[i].xml)
+L043: 				{
+L044: 					printf("error getting XML description %s\n", dev->descURL);
+L045: 				}
+L046: #endif
+L047: 			}
+L048: 			if(desc[i].xml)
+L049: 			{
+L050: 				memset(data, 0, sizeof(struct IGDdatas));
+L051: 				memset(urls, 0, sizeof(struct UPNPUrls));
+L052: 				parserootdesc(desc[i].xml, desc[i].size, data);
+L053: 				if(0==strcmp(data->CIF.servicetype,
+L054: 				   "urn:schemas-upnp-org:service:WANCommonInterfaceConfig:1")
+L055: 				   || state >= 3 )
+L056: 				{
+L057: 				  GetUPNPUrls(urls, data, dev->descURL, dev->scope_id);
+L058: 
+L059: #ifdef DEBUG
+L060: 				  printf("UPNPIGD_IsConnected(%s) = %d\n",
+L061: 				     urls->controlURL,
+L062: 			         UPNPIGD_IsConnected(urls, data));
+L063: #endif
+L064: 				  if((state >= 2) || UPNPIGD_IsConnected(urls, data))
+L065: 					goto free_and_return;
+L066: 				  FreeUPNPUrls(urls);
+L067: 				  if(data->second.servicetype[0] != '\0') {
+L068: #ifdef DEBUG
+L069: 				    printf("We tried %s, now we try %s !\n",
+L070: 				           data->first.servicetype, data->second.servicetype);
+L071: #endif
+L072: 				    /* swaping WANPPPConnection and WANIPConnection ! */
+L073: 				    memcpy(&data->tmp, &data->first, sizeof(struct IGDdatas_service));
+L074: 				    memcpy(&data->first, &data->second, sizeof(struct IGDdatas_service));
+L075: 				    memcpy(&data->second, &data->tmp, sizeof(struct IGDdatas_service));
+L076: 				    GetUPNPUrls(urls, data, dev->descURL, dev->scope_id);
+L077: #ifdef DEBUG
+L078: 				    printf("UPNPIGD_IsConnected(%s) = %d\n",
+L079: 				       urls->controlURL,
+L080: 			           UPNPIGD_IsConnected(urls, data));
+L081: #endif
+L082: 				    if((state >= 2) || UPNPIGD_IsConnected(urls, data))
+L083: 					  goto free_and_return;
+L084: 				    FreeUPNPUrls(urls);
+L085: 				  }
+L086: 				}
+L087: 				memset(data, 0, sizeof(struct IGDdatas));
+L088: 			}
+L089: 		}
+L090: 	}
+L091: 	state = 0;
+L092: free_and_return:
+L093: 	if(desc) {
+L094: 		for(i = 0; i < ndev; i++) {
+L095: 			if(desc[i].xml) {
+L096: 				free(desc[i].xml);
+L097: 			}
+L098: 		}
+L099: 		free(desc);
+L100: 	}
+L101: 	return state;
+L102: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniupnpcmodule.c::('func', 'UPnP_addportmapping', 'PyObject', True, ('UPnPObject*', 'PyObject*'))
+
+L01: static PyObject *
+L02: UPnP_addportmapping(UPnPObject *self, PyObject *args)
+L03: {
+L04: 	char extPort[6];
+L05: 	unsigned short ePort;
+L06: 	char inPort[6];
+L07: 	unsigned short iPort;
+L08: 	const char * proto;
+L09: 	const char * host;
+L10: 	const char * desc;
+L11: 	const char * remoteHost;
+L12: 	const char * leaseDuration = "0";
+L13: 	int r;
+L14: 	if (!PyArg_ParseTuple(args, "HssHss", &ePort, &proto,
+L15: 	                                     &host, &iPort, &desc, &remoteHost))
+L16:         return NULL;
+L17: Py_BEGIN_ALLOW_THREADS
+L18: 	sprintf(extPort, "%hu", ePort);
+L19: 	sprintf(inPort, "%hu", iPort);
+L20: 	r = UPNP_AddPortMapping(self->urls.controlURL, self->data.first.servicetype,
+L21: 	                        extPort, inPort, host, desc, proto,
+L22: 	                        remoteHost, leaseDuration);
+L23: Py_END_ALLOW_THREADS
+L24: 	if(r==UPNPCOMMAND_SUCCESS)
+L25: 	{
+L26: 		Py_RETURN_TRUE;
+L27: 	}
+L28: 	else
+L29: 	{
+L30: 		// TODO: RAISE an Exception. See upnpcommands.h for errors codes.
+L31: 		// upnperrors.c
+L32: 		//Py_RETURN_FALSE;
+L33: 		/* TODO: have our own exception type ! */
+L34: 		PyErr_SetString(PyExc_Exception, strupnperror(r));
+L35: 		return NULL;
+L36: 	}
+L37: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniupnpcmodule.c::('func', 'UPnP_connectiontype', 'PyObject', True, ('UPnPObject*',))
+
+L01: static PyObject *
+L02: UPnP_connectiontype(UPnPObject *self)
+L03: {
+L04: 	char connectionType[64];
+L05: 	int r;
+L06: 	connectionType[0] = '\0';
+L07: Py_BEGIN_ALLOW_THREADS
+L08: 	r = UPNP_GetConnectionTypeInfo(self->urls.controlURL,
+L09: 	                               self->data.first.servicetype,
+L10: 	                               connectionType);
+L11: Py_END_ALLOW_THREADS
+L12: 	if(r==UPNPCOMMAND_SUCCESS) {
+L13: 		return Py_BuildValue("s", connectionType);
+L14: 	} else {
+L15: 		/* TODO: have our own exception type ! */
+L16: 		PyErr_SetString(PyExc_Exception, strupnperror(r));
+L17: 		return NULL;
+L18: 	}
+L19: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniupnpcmodule.c::('func', 'UPnP_deleteportmapping', 'PyObject', True, ('UPnPObject*', 'PyObject*'))
+
+L01: static PyObject *
+L02: UPnP_deleteportmapping(UPnPObject *self, PyObject *args)
+L03: {
+L04: 	char extPort[6];
+L05: 	unsigned short ePort;
+L06: 	const char * proto;
+L07: 	const char * remoteHost = "";
+L08: 	int r;
+L09: 	if(!PyArg_ParseTuple(args, "Hs|z", &ePort, &proto, &remoteHost))
+L10: 		return NULL;
+L11: Py_BEGIN_ALLOW_THREADS
+L12: 	sprintf(extPort, "%hu", ePort);
+L13: 	r = UPNP_DeletePortMapping(self->urls.controlURL, self->data.first.servicetype,
+L14: 	                           extPort, proto, remoteHost);
+L15: Py_END_ALLOW_THREADS
+L16: 	if(r==UPNPCOMMAND_SUCCESS) {
+L17: 		Py_RETURN_TRUE;
+L18: 	} else {
+L19: 		/* TODO: have our own exception type ! */
+L20: 		PyErr_SetString(PyExc_Exception, strupnperror(r));
+L21: 		return NULL;
+L22: 	}
+L23: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniupnpcmodule.c::('func', 'UPnP_externalipaddress', 'PyObject', True, ('UPnPObject*',))
+
+L01: static PyObject *
+L02: UPnP_externalipaddress(UPnPObject *self)
+L03: {
+L04: 	char externalIPAddress[40];
+L05: 	int r;
+L06: 	externalIPAddress[0] = '\0';
+L07: Py_BEGIN_ALLOW_THREADS
+L08: 	r = UPNP_GetExternalIPAddress(self->urls.controlURL,
+L09: 	                              self->data.first.servicetype,
+L10: 	                              externalIPAddress);
+L11: Py_END_ALLOW_THREADS
+L12: 	if(r==UPNPCOMMAND_SUCCESS) {
+L13: 		return Py_BuildValue("s", externalIPAddress);
+L14: 	} else {
+L15: 		/* TODO: have our own exception type ! */
+L16: 		PyErr_SetString(PyExc_Exception, strupnperror(r));
+L17: 		return NULL;
+L18: 	}
+L19: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniupnpcmodule.c::('func', 'UPnP_getgenericportmapping', 'PyObject', True, ('UPnPObject*', 'PyObject*'))
+
+L01: static PyObject *
+L02: UPnP_getgenericportmapping(UPnPObject *self, PyObject *args)
+L03: {
+L04: 	int i, r;
+L05: 	char index[8];
+L06: 	char intClient[40];
+L07: 	char intPort[6];
+L08: 	unsigned short iPort;
+L09: 	char extPort[6];
+L10: 	unsigned short ePort;
+L11: 	char protocol[4];
+L12: 	char desc[80];
+L13: 	char enabled[6];
+L14: 	char rHost[64];
+L15: 	char duration[16];	/* lease duration */
+L16: 	unsigned int dur;
+L17: 	if(!PyArg_ParseTuple(args, "i", &i))
+L18: 		return NULL;
+L19: Py_BEGIN_ALLOW_THREADS
+L20: 	snprintf(index, sizeof(index), "%d", i);
+L21: 	rHost[0] = '\0'; enabled[0] = '\0';
+L22: 	duration[0] = '\0'; desc[0] = '\0';
+L23: 	extPort[0] = '\0'; intPort[0] = '\0'; intClient[0] = '\0';
+L24: 	r = UPNP_GetGenericPortMappingEntry(self->urls.controlURL,
+L25: 	                                    self->data.first.servicetype,
+L26: 										index,
+L27: 										extPort, intClient, intPort,
+L28: 										protocol, desc, enabled, rHost,
+L29: 										duration);
+L30: Py_END_ALLOW_THREADS
+L31: 	if(r==UPNPCOMMAND_SUCCESS)
+L32: 	{
+L33: 		ePort = (unsigned short)atoi(extPort);
+L34: 		iPort = (unsigned short)atoi(intPort);
+L35: 		dur = (unsigned int)strtoul(duration, 0, 0);
+L36: 		return Py_BuildValue("(H,s,(s,H),s,s,s,I)",
+L37: 		                     ePort, protocol, intClient, iPort,
+L38: 		                     desc, enabled, rHost, dur);
+L39: 	}
+L40: 	else
+L41: 	{
+L42: 		Py_RETURN_NONE;
+L43: 	}
+L44: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniupnpcmodule.c::('func', 'UPnP_getportmappingnumberofentries', 'PyObject', True, ('UPnPObject*',))
+
+L01: static PyObject *
+L02: UPnP_getportmappingnumberofentries(UPnPObject *self)
+L03: {
+L04: 	unsigned int n = 0;
+L05: 	int r;
+L06: Py_BEGIN_ALLOW_THREADS
+L07: 	r = UPNP_GetPortMappingNumberOfEntries(self->urls.controlURL,
+L08: 	                                   self->data.first.servicetype,
+L09: 									   &n);
+L10: Py_END_ALLOW_THREADS
+L11: 	if(r==UPNPCOMMAND_SUCCESS) {
+L12: 		return Py_BuildValue("I", n);
+L13: 	} else {
+L14: 		/* TODO: have our own exception type ! */
+L15: 		PyErr_SetString(PyExc_Exception, strupnperror(r));
+L16: 		return NULL;
+L17: 	}
+L18: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniupnpcmodule.c::('func', 'UPnP_getspecificportmapping', 'PyObject', True, ('UPnPObject*', 'PyObject*'))
+
+L01: static PyObject *
+L02: UPnP_getspecificportmapping(UPnPObject *self, PyObject *args)
+L03: {
+L04: 	char extPort[6];
+L05: 	unsigned short ePort;
+L06: 	const char * proto;
+L07: 	char intClient[40];
+L08: 	char intPort[6];
+L09: 	unsigned short iPort;
+L10: 	char desc[80];
+L11: 	char enabled[4];
+L12: 	char leaseDuration[16];
+L13: 	if(!PyArg_ParseTuple(args, "Hs", &ePort, &proto))
+L14: 		return NULL;
+L15: 	extPort[0] = '\0'; intClient[0] = '\0'; intPort[0] = '\0';
+L16: 	desc[0] = '\0'; enabled[0] = '\0'; leaseDuration[0] = '\0';
+L17: Py_BEGIN_ALLOW_THREADS
+L18: 	sprintf(extPort, "%hu", ePort);
+L19: 	UPNP_GetSpecificPortMappingEntry(self->urls.controlURL,
+L20: 	                                 self->data.first.servicetype,
+L21: 									 extPort, proto,
+L22: 									 intClient, intPort,
+L23: 	                                 desc, enabled, leaseDuration);
+L24: Py_END_ALLOW_THREADS
+L25: 	if(intClient[0])
+L26: 	{
+L27: 		iPort = (unsigned short)atoi(intPort);
+L28: 		return Py_BuildValue("(s,H,s,O,i)",
+L29: 		                     intClient, iPort, desc,
+L30: 		                     PyBool_FromLong(atoi(enabled)),
+L31: 		                     atoi(leaseDuration));
+L32: 	}
+L33: 	else
+L34: 	{
+L35: 		Py_RETURN_NONE;
+L36: 	}
+L37: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniupnpcmodule.c::('func', 'UPnP_statusinfo', 'PyObject', True, ('UPnPObject*',))
+
+L01: static PyObject *
+L02: UPnP_statusinfo(UPnPObject *self)
+L03: {
+L04: 	char status[64];
+L05: 	char lastconnerror[64];
+L06: 	unsigned int uptime = 0;
+L07: 	int r;
+L08: 	status[0] = '\0';
+L09: 	lastconnerror[0] = '\0';
+L10: Py_BEGIN_ALLOW_THREADS
+L11: 	r = UPNP_GetStatusInfo(self->urls.controlURL, self->data.first.servicetype,
+L12: 	                   status, &uptime, lastconnerror);
+L13: Py_END_ALLOW_THREADS
+L14: 	if(r==UPNPCOMMAND_SUCCESS) {
+L15: 		return Py_BuildValue("(s,I,s)", status, uptime, lastconnerror);
+L16: 	} else {
+L17: 		/* TODO: have our own exception type ! */
+L18: 		PyErr_SetString(PyExc_Exception, strupnperror(r));
+L19: 		return NULL;
+L20: 	}
+L21: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniupnpcmodule.c::('func', 'UPnP_totalbytereceived', 'PyObject', True, ('UPnPObject*',))
+
+L01: static PyObject *
+L02: UPnP_totalbytereceived(UPnPObject *self)
+L03: {
+L04: 	UNSIGNED_INTEGER i;
+L05: Py_BEGIN_ALLOW_THREADS
+L06: 	i = UPNP_GetTotalBytesReceived(self->urls.controlURL_CIF,
+L07: 		                           self->data.CIF.servicetype);
+L08: Py_END_ALLOW_THREADS
+L09: 	return Py_BuildValue("I", i);
+L10: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniupnpcmodule.c::('func', 'UPnP_totalbytesent', 'PyObject', True, ('UPnPObject*',))
+
+L01: static PyObject *
+L02: UPnP_totalbytesent(UPnPObject *self)
+L03: {
+L04: 	UNSIGNED_INTEGER i;
+L05: Py_BEGIN_ALLOW_THREADS
+L06: 	i = UPNP_GetTotalBytesSent(self->urls.controlURL_CIF,
+L07: 	                           self->data.CIF.servicetype);
+L08: Py_END_ALLOW_THREADS
+L09: 	return Py_BuildValue("I", i);
+L10: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniupnpcmodule.c::('func', 'UPnP_totalpacketreceived', 'PyObject', True, ('UPnPObject*',))
+
+L01: static PyObject *
+L02: UPnP_totalpacketreceived(UPnPObject *self)
+L03: {
+L04: 	UNSIGNED_INTEGER i;
+L05: Py_BEGIN_ALLOW_THREADS
+L06: 	i = UPNP_GetTotalPacketsReceived(self->urls.controlURL_CIF,
+L07: 		                          self->data.CIF.servicetype);
+L08: Py_END_ALLOW_THREADS
+L09: 	return Py_BuildValue("I", i);
+L10: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniupnpcmodule.c::('func', 'UPnP_totalpacketsent', 'PyObject', True, ('UPnPObject*',))
+
+L01: static PyObject *
+L02: UPnP_totalpacketsent(UPnPObject *self)
+L03: {
+L04: 	UNSIGNED_INTEGER i;
+L05: Py_BEGIN_ALLOW_THREADS
+L06: 	i = UPNP_GetTotalPacketsSent(self->urls.controlURL_CIF,
+L07: 		                         self->data.CIF.servicetype);
+L08: Py_END_ALLOW_THREADS
+L09: 	return Py_BuildValue("I", i);
+L10: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/testminiwget.c::('func', 'original_main', 'int', False, ('int', 'char*'))
+
+L01: int main(int argc, char * * argv)
+L02: {
+L03: 	void * data;
+L04: 	int size, writtensize;
+L05: 	FILE *f;
+L06: 	char addr[64];
+L07: 
+L08: 	if(argc < 3) {
+L09: 		fprintf(stderr, "Usage:\t%s url file\n", argv[0]);
+L10: 		fprintf(stderr, "Example:\t%s http://www.google.com/ out.html\n", argv[0]);
+L11: 		return 1;
+L12: 	}
+L13: 	data = miniwget_getaddr(argv[1], &size, addr, sizeof(addr), 0);
+L14: 	if(!data) {
+L15: 		fprintf(stderr, "Error fetching %s\n", argv[1]);
+L16: 		return 1;
+L17: 	}
+L18: 	printf("local address : %s\n", addr);
+L19: 	printf("got %d bytes\n", size);
+L20: 	f = fopen(argv[2], "wb");
+L21: 	if(!f) {
+L22: 		fprintf(stderr, "Cannot open file %s for writing\n", argv[2]);
+L23: 		free(data);
+L24: 		return 1;
+L25: 	}
+L26: 	writtensize = fwrite(data, 1, size, f);
+L27: 	if(writtensize != size) {
+L28: 		fprintf(stderr, "Could only write %d bytes out of %d to %s\n",
+L29: 		        writtensize, size, argv[2]);
+L30: 	} else {
+L31: 		printf("%d bytes written to %s\n", writtensize, argv[2]);
+L32: 	}
+L33: 	fclose(f);
+L34: 	free(data);
+L35: 	return 0;
+L36: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpc.c::('func', 'CheckPinhole', 'void', True, ('struct UPNPUrls*', 'struct IGDdatas*', 'constchar*'))
+
+L01: static void
+L02: CheckPinhole(struct UPNPUrls * urls,
+L03:                struct IGDdatas * data, const char * uniqueID)
+L04: {
+L05: 	int r, isWorking = 0;
+L06: 	if(!uniqueID)
+L07: 	{
+L08: 		fprintf(stderr, "invalid arguments\n");
+L09: 		return;
+L10: 	}
+L11: 	r = UPNP_CheckPinholeWorking(urls->controlURL_6FC, data->IPv6FC.servicetype, uniqueID, &isWorking);
+L12: 	if(r!=UPNPCOMMAND_SUCCESS)
+L13: 		printf("CheckPinholeWorking() failed with code %d (%s)\n", r, strupnperror(r));
+L14: 	else
+L15: 		printf("CheckPinholeWorking: Pinhole ID = %s / IsWorking = %s\n", uniqueID, (isWorking)? "Yes":"No");
+L16: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpc.c::('func', 'DisplayInfos', 'void', True, ('struct UPNPUrls*', 'struct IGDdatas*'))
+
+L01: static void DisplayInfos(struct UPNPUrls * urls,
+L02:                          struct IGDdatas * data)
+L03: {
+L04: 	char externalIPAddress[40];
+L05: 	char connectionType[64];
+L06: 	char status[64];
+L07: 	char lastconnerr[64];
+L08: 	unsigned int uptime;
+L09: 	unsigned int brUp, brDown;
+L10: 	time_t timenow, timestarted;
+L11: 	int r;
+L12: 	if(UPNP_GetConnectionTypeInfo(urls->controlURL,
+L13: 	                              data->first.servicetype,
+L14: 	                              connectionType) != UPNPCOMMAND_SUCCESS)
+L15: 		printf("GetConnectionTypeInfo failed.\n");
+L16: 	else
+L17: 		printf("Connection Type : %s\n", connectionType);
+L18: 	if(UPNP_GetStatusInfo(urls->controlURL, data->first.servicetype,
+L19: 	                      status, &uptime, lastconnerr) != UPNPCOMMAND_SUCCESS)
+L20: 		printf("GetStatusInfo failed.\n");
+L21: 	else
+L22: 		printf("Status : %s, uptime=%us, LastConnectionError : %s\n",
+L23: 		       status, uptime, lastconnerr);
+L24: 	timenow = time(NULL);
+L25: 	timestarted = timenow - uptime;
+L26: 	printf("  Time started : %s", ctime(&timestarted));
+L27: 	if(UPNP_GetLinkLayerMaxBitRates(urls->controlURL_CIF, data->CIF.servicetype,
+L28: 	                                &brDown, &brUp) != UPNPCOMMAND_SUCCESS) {
+L29: 		printf("GetLinkLayerMaxBitRates failed.\n");
+L30: 	} else {
+L31: 		printf("MaxBitRateDown : %u bps", brDown);
+L32: 		if(brDown >= 1000000) {
+L33: 			printf(" (%u.%u Mbps)", brDown / 1000000, (brDown / 100000) % 10);
+L34: 		} else if(brDown >= 1000) {
+L35: 			printf(" (%u Kbps)", brDown / 1000);
+L36: 		}
+L37: 		printf("   MaxBitRateUp %u bps", brUp);
+L38: 		if(brUp >= 1000000) {
+L39: 			printf(" (%u.%u Mbps)", brUp / 1000000, (brUp / 100000) % 10);
+L40: 		} else if(brUp >= 1000) {
+L41: 			printf(" (%u Kbps)", brUp / 1000);
+L42: 		}
+L43: 		printf("\n");
+L44: 	}
+L45: 	r = UPNP_GetExternalIPAddress(urls->controlURL,
+L46: 	                          data->first.servicetype,
+L47: 							  externalIPAddress);
+L48: 	if(r != UPNPCOMMAND_SUCCESS) {
+L49: 		printf("GetExternalIPAddress failed. (errorcode=%d)\n", r);
+L50: 	} else {
+L51: 		printf("ExternalIPAddress = %s\n", externalIPAddress);
+L52: 	}
+L53: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpc.c::('func', 'GetConnectionStatus', 'void', True, ('struct UPNPUrls*', 'struct IGDdatas*'))
+
+L01: static void GetConnectionStatus(struct UPNPUrls * urls,
+L02:                                struct IGDdatas * data)
+L03: {
+L04: 	unsigned int bytessent, bytesreceived, packetsreceived, packetssent;
+L05: 	DisplayInfos(urls, data);
+L06: 	bytessent = UPNP_GetTotalBytesSent(urls->controlURL_CIF, data->CIF.servicetype);
+L07: 	bytesreceived = UPNP_GetTotalBytesReceived(urls->controlURL_CIF, data->CIF.servicetype);
+L08: 	packetssent = UPNP_GetTotalPacketsSent(urls->controlURL_CIF, data->CIF.servicetype);
+L09: 	packetsreceived = UPNP_GetTotalPacketsReceived(urls->controlURL_CIF, data->CIF.servicetype);
+L10: 	printf("Bytes:   Sent: %8u\tRecv: %8u\n", bytessent, bytesreceived);
+L11: 	printf("Packets: Sent: %8u\tRecv: %8u\n", packetssent, packetsreceived);
+L12: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpc.c::('func', 'GetFirewallStatus', 'void', True, ('struct UPNPUrls*', 'struct IGDdatas*'))
+
+L01: static void GetFirewallStatus(struct UPNPUrls * urls, struct IGDdatas * data)
+L02: {
+L03: 	unsigned int bytessent, bytesreceived, packetsreceived, packetssent;
+L04: 	int firewallEnabled = 0, inboundPinholeAllowed = 0;
+L05: 
+L06: 	UPNP_GetFirewallStatus(urls->controlURL_6FC, data->IPv6FC.servicetype, &firewallEnabled, &inboundPinholeAllowed);
+L07: 	printf("FirewallEnabled: %d & Inbound Pinhole Allowed: %d\n", firewallEnabled, inboundPinholeAllowed);
+L08: 	printf("GetFirewallStatus:\n   Firewall Enabled: %s\n   Inbound Pinhole Allowed: %s\n", (firewallEnabled)? "Yes":"No", (inboundPinholeAllowed)? "Yes":"No");
+L09: 
+L10: 	bytessent = UPNP_GetTotalBytesSent(urls->controlURL_CIF, data->CIF.servicetype);
+L11: 	bytesreceived = UPNP_GetTotalBytesReceived(urls->controlURL_CIF, data->CIF.servicetype);
+L12: 	packetssent = UPNP_GetTotalPacketsSent(urls->controlURL_CIF, data->CIF.servicetype);
+L13: 	packetsreceived = UPNP_GetTotalPacketsReceived(urls->controlURL_CIF, data->CIF.servicetype);
+L14: 	printf("Bytes:   Sent: %8u\tRecv: %8u\n", bytessent, bytesreceived);
+L15: 	printf("Packets: Sent: %8u\tRecv: %8u\n", packetssent, packetsreceived);
+L16: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpc.c::('func', 'GetPinholeAndUpdate', 'void', True, ('struct UPNPUrls*', 'struct IGDdatas*', 'constchar*', 'constchar*'))
+
+L01: static void GetPinholeAndUpdate(struct UPNPUrls * urls, struct IGDdatas * data,
+L02: 					const char * uniqueID, const char * lease_time)
+L03: {
+L04: 	int isWorking = 0;
+L05: 	int r;
+L06: 
+L07: 	if(!uniqueID || !lease_time)
+L08: 	{
+L09: 		fprintf(stderr, "Wrong arguments\n");
+L10: 		return;
+L11: 	}
+L12: 	r = UPNP_CheckPinholeWorking(urls->controlURL_6FC, data->IPv6FC.servicetype, uniqueID, &isWorking);
+L13: 	printf("CheckPinholeWorking: Pinhole ID = %s / IsWorking = %s\n", uniqueID, (isWorking)? "Yes":"No");
+L14: 	if(r!=UPNPCOMMAND_SUCCESS)
+L15: 		printf("CheckPinholeWorking() failed with code %d (%s)\n", r, strupnperror(r));
+L16: 	if(isWorking || r==709)
+L17: 	{
+L18: 		r = UPNP_UpdatePinhole(urls->controlURL_6FC, data->IPv6FC.servicetype, uniqueID, lease_time);
+L19: 		printf("UpdatePinhole: Pinhole ID = %s with Lease Time: %s\n", uniqueID, lease_time);
+L20: 		if(r!=UPNPCOMMAND_SUCCESS)
+L21: 			printf("UpdatePinhole: ID (%s) failed with code %d (%s)\n", uniqueID, r, strupnperror(r));
+L22: 	}
+L23: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpc.c::('func', 'GetPinholeOutboundTimeout', 'void', True, ('struct UPNPUrls*', 'struct IGDdatas*', 'constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*'))
+
+L01: static void GetPinholeOutboundTimeout(struct UPNPUrls * urls, struct IGDdatas * data,
+L02: 					const char * remoteaddr, const char * eport,
+L03: 					const char * intaddr, const char * iport,
+L04: 					const char * proto)
+L05: {
+L06: 	int timeout = 0;
+L07: 	int r;
+L08: 
+L09: 	if(!intaddr || !remoteaddr || !iport || !eport || !proto)
+L10: 	{
+L11: 		fprintf(stderr, "Wrong arguments\n");
+L12: 		return;
+L13: 	}
+L14: 
+L15: 	r = UPNP_GetOutboundPinholeTimeout(urls->controlURL_6FC, data->IPv6FC.servicetype, remoteaddr, eport, intaddr, iport, proto, &timeout);
+L16: 	if(r!=UPNPCOMMAND_SUCCESS)
+L17: 		printf("GetOutboundPinholeTimeout([%s]:%s -> [%s]:%s) failed with code %d (%s)\n",
+L18: 		       intaddr, iport, remoteaddr, eport, r, strupnperror(r));
+L19: 	else
+L20: 		printf("GetOutboundPinholeTimeout: ([%s]:%s -> [%s]:%s) / Timeout = %d\n", intaddr, iport, remoteaddr, eport, timeout);
+L21: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpc.c::('func', 'GetPinholePackets', 'void', True, ('struct UPNPUrls*', 'struct IGDdatas*', 'constchar*'))
+
+L01: static void
+L02: GetPinholePackets(struct UPNPUrls * urls,
+L03:                struct IGDdatas * data, const char * uniqueID)
+L04: {
+L05: 	int r, pinholePackets = 0;
+L06: 	if(!uniqueID)
+L07: 	{
+L08: 		fprintf(stderr, "invalid arguments\n");
+L09: 		return;
+L10: 	}
+L11: 	r = UPNP_GetPinholePackets(urls->controlURL_6FC, data->IPv6FC.servicetype, uniqueID, &pinholePackets);
+L12: 	if(r!=UPNPCOMMAND_SUCCESS)
+L13: 		printf("GetPinholePackets() failed with code %d (%s)\n", r, strupnperror(r));
+L14: 	else
+L15: 		printf("GetPinholePackets: Pinhole ID = %s / PinholePackets = %d\n", uniqueID, pinholePackets);
+L16: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpc.c::('func', 'ListRedirections', 'void', True, ('struct UPNPUrls*', 'struct IGDdatas*'))
+
+L01: static void ListRedirections(struct UPNPUrls * urls,
+L02:                              struct IGDdatas * data)
+L03: {
+L04: 	int r;
+L05: 	int i = 0;
+L06: 	char index[6];
+L07: 	char intClient[40];
+L08: 	char intPort[6];
+L09: 	char extPort[6];
+L10: 	char protocol[4];
+L11: 	char desc[80];
+L12: 	char enabled[6];
+L13: 	char rHost[64];
+L14: 	char duration[16];
+L15: 	/*unsigned int num=0;
+L16: 	UPNP_GetPortMappingNumberOfEntries(urls->controlURL, data->servicetype, &num);
+L17: 	printf("PortMappingNumberOfEntries : %u\n", num);*/
+L18: 	printf(" i protocol exPort->inAddr:inPort description remoteHost leaseTime\n");
+L19: 	do {
+L20: 		snprintf(index, 6, "%d", i);
+L21: 		rHost[0] = '\0'; enabled[0] = '\0';
+L22: 		duration[0] = '\0'; desc[0] = '\0';
+L23: 		extPort[0] = '\0'; intPort[0] = '\0'; intClient[0] = '\0';
+L24: 		r = UPNP_GetGenericPortMappingEntry(urls->controlURL,
+L25: 		                               data->first.servicetype,
+L26: 		                               index,
+L27: 		                               extPort, intClient, intPort,
+L28: 									   protocol, desc, enabled,
+L29: 									   rHost, duration);
+L30: 		if(r==0)
+L31: 		/*
+L32: 			printf("%02d - %s %s->%s:%s\tenabled=%s leaseDuration=%s\n"
+L33: 			       "     desc='%s' rHost='%s'\n",
+L34: 			       i, protocol, extPort, intClient, intPort,
+L35: 				   enabled, duration,
+L36: 				   desc, rHost);
+L37: 				   */
+L38: 			printf("%2d %s %5s->%s:%-5s '%s' '%s' %s\n",
+L39: 			       i, protocol, extPort, intClient, intPort,
+L40: 			       desc, rHost, duration);
+L41: 		else
+L42: 			printf("GetGenericPortMappingEntry() returned %d (%s)\n",
+L43: 			       r, strupnperror(r));
+L44: 		i++;
+L45: 	} while(r==0);
+L46: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpc.c::('func', 'NewListRedirections', 'void', True, ('struct UPNPUrls*', 'struct IGDdatas*'))
+
+L01: static void NewListRedirections(struct UPNPUrls * urls,
+L02:                                 struct IGDdatas * data)
+L03: {
+L04: 	int r;
+L05: 	int i = 0;
+L06: 	struct PortMappingParserData pdata;
+L07: 	struct PortMapping * pm;
+L08: 
+L09: 	memset(&pdata, 0, sizeof(struct PortMappingParserData));
+L10: 	r = UPNP_GetListOfPortMappings(urls->controlURL,
+L11:                                    data->first.servicetype,
+L12: 	                               "0",
+L13: 	                               "65535",
+L14: 	                               "TCP",
+L15: 	                               "1000",
+L16: 	                               &pdata);
+L17: 	if(r == UPNPCOMMAND_SUCCESS)
+L18: 	{
+L19: 		printf(" i protocol exPort->inAddr:inPort description remoteHost leaseTime\n");
+L20: 		for(pm = pdata.head.lh_first; pm != NULL; pm = pm->entries.le_next)
+L21: 		{
+L22: 			printf("%2d %s %5hu->%s:%-5hu '%s' '%s' %u\n",
+L23: 			       i, pm->protocol, pm->externalPort, pm->internalClient,
+L24: 			       pm->internalPort,
+L25: 			       pm->description, pm->remoteHost,
+L26: 			       (unsigned)pm->leaseTime);
+L27: 			i++;
+L28: 		}
+L29: 		FreePortListing(&pdata);
+L30: 	}
+L31: 	else
+L32: 	{
+L33: 		printf("GetListOfPortMappings() returned %d (%s)\n",
+L34: 		       r, strupnperror(r));
+L35: 	}
+L36: 	r = UPNP_GetListOfPortMappings(urls->controlURL,
+L37:                                    data->first.servicetype,
+L38: 	                               "0",
+L39: 	                               "65535",
+L40: 	                               "UDP",
+L41: 	                               "1000",
+L42: 	                               &pdata);
+L43: 	if(r == UPNPCOMMAND_SUCCESS)
+L44: 	{
+L45: 		for(pm = pdata.head.lh_first; pm != NULL; pm = pm->entries.le_next)
+L46: 		{
+L47: 			printf("%2d %s %5hu->%s:%-5hu '%s' '%s' %u\n",
+L48: 			       i, pm->protocol, pm->externalPort, pm->internalClient,
+L49: 			       pm->internalPort,
+L50: 			       pm->description, pm->remoteHost,
+L51: 			       (unsigned)pm->leaseTime);
+L52: 			i++;
+L53: 		}
+L54: 		FreePortListing(&pdata);
+L55: 	}
+L56: 	else
+L57: 	{
+L58: 		printf("GetListOfPortMappings() returned %d (%s)\n",
+L59: 		       r, strupnperror(r));
+L60: 	}
+L61: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpc.c::('func', 'RemovePinhole', 'void', True, ('struct UPNPUrls*', 'struct IGDdatas*', 'constchar*'))
+
+L01: static void
+L02: RemovePinhole(struct UPNPUrls * urls,
+L03:                struct IGDdatas * data, const char * uniqueID)
+L04: {
+L05: 	int r;
+L06: 	if(!uniqueID)
+L07: 	{
+L08: 		fprintf(stderr, "invalid arguments\n");
+L09: 		return;
+L10: 	}
+L11: 	r = UPNP_DeletePinhole(urls->controlURL_6FC, data->IPv6FC.servicetype, uniqueID);
+L12: 	printf("UPNP_DeletePinhole() returned : %d\n", r);
+L13: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpc.c::('func', 'RemoveRedirect', 'void', True, ('struct UPNPUrls*', 'struct IGDdatas*', 'constchar*', 'constchar*'))
+
+L01: static void
+L02: RemoveRedirect(struct UPNPUrls * urls,
+L03:                struct IGDdatas * data,
+L04: 			   const char * eport,
+L05: 			   const char * proto)
+L06: {
+L07: 	int r;
+L08: 	if(!proto || !eport)
+L09: 	{
+L10: 		fprintf(stderr, "invalid arguments\n");
+L11: 		return;
+L12: 	}
+L13: 	proto = protofix(proto);
+L14: 	if(!proto)
+L15: 	{
+L16: 		fprintf(stderr, "protocol invalid\n");
+L17: 		return;
+L18: 	}
+L19: 	r = UPNP_DeletePortMapping(urls->controlURL, data->first.servicetype, eport, proto, 0);
+L20: 	printf("UPNP_DeletePortMapping() returned : %d\n", r);
+L21: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpc.c::('func', 'SetPinholeAndTest', 'void', True, ('struct UPNPUrls*', 'struct IGDdatas*', 'constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*'))
+
+L01: static void SetPinholeAndTest(struct UPNPUrls * urls, struct IGDdatas * data,
+L02: 					const char * remoteaddr, const char * eport,
+L03: 					const char * intaddr, const char * iport,
+L04: 					const char * proto, const char * lease_time)
+L05: {
+L06: 	char uniqueID[8];
+L07: 	/*int isWorking = 0;*/
+L08: 	int r;
+L09: 	char proto_tmp[8];
+L10: 
+L11: 	if(!intaddr || !remoteaddr || !iport || !eport || !proto || !lease_time)
+L12: 	{
+L13: 		fprintf(stderr, "Wrong arguments\n");
+L14: 		return;
+L15: 	}
+L16: 	if(atoi(proto) == 0)
+L17: 	{
+L18: 		const char * protocol;
+L19: 		protocol = protofix(proto);
+L20: 		if(protocol && (strcmp("TCP", protocol) == 0))
+L21: 		{
+L22: 			snprintf(proto_tmp, sizeof(proto_tmp), "%d", IPPROTO_TCP);
+L23: 			proto = proto_tmp;
+L24: 		}
+L25: 		else if(protocol && (strcmp("UDP", protocol) == 0))
+L26: 		{
+L27: 			snprintf(proto_tmp, sizeof(proto_tmp), "%d", IPPROTO_UDP);
+L28: 			proto = proto_tmp;
+L29: 		}
+L30: 		else
+L31: 		{
+L32: 			fprintf(stderr, "invalid protocol\n");
+L33: 			return;
+L34: 		}
+L35: 	}
+L36: 	r = UPNP_AddPinhole(urls->controlURL_6FC, data->IPv6FC.servicetype, remoteaddr, eport, intaddr, iport, proto, lease_time, uniqueID);
+L37: 	if(r!=UPNPCOMMAND_SUCCESS)
+L38: 		printf("AddPinhole([%s]:%s -> [%s]:%s) failed with code %d (%s)\n",
+L39: 		       remoteaddr, eport, intaddr, iport, r, strupnperror(r));
+L40: 	else
+L41: 	{
+L42: 		printf("AddPinhole: ([%s]:%s -> [%s]:%s) / Pinhole ID = %s\n",
+L43: 		       remoteaddr, eport, intaddr, iport, uniqueID);
+L44: 		/*r = UPNP_CheckPinholeWorking(urls->controlURL_6FC, data->servicetype_6FC, uniqueID, &isWorking);
+L45: 		if(r!=UPNPCOMMAND_SUCCESS)
+L46: 			printf("CheckPinholeWorking() failed with code %d (%s)\n", r, strupnperror(r));
+L47: 		printf("CheckPinholeWorking: Pinhole ID = %s / IsWorking = %s\n", uniqueID, (isWorking)? "Yes":"No");*/
+L48: 	}
+L49: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpc.c::('func', 'SetRedirectAndTest', 'void', True, ('struct UPNPUrls*', 'struct IGDdatas*', 'constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*', 'constchar*'))
+
+L01: static void SetRedirectAndTest(struct UPNPUrls * urls,
+L02:                                struct IGDdatas * data,
+L03: 							   const char * iaddr,
+L04: 							   const char * iport,
+L05: 							   const char * eport,
+L06:                                const char * proto,
+L07:                                const char * leaseDuration,
+L08:                                const char * description)
+L09: {
+L10: 	char externalIPAddress[40];
+L11: 	char intClient[40];
+L12: 	char intPort[6];
+L13: 	char duration[16];
+L14: 	int r;
+L15: 
+L16: 	if(!iaddr || !iport || !eport || !proto)
+L17: 	{
+L18: 		fprintf(stderr, "Wrong arguments\n");
+L19: 		return;
+L20: 	}
+L21: 	proto = protofix(proto);
+L22: 	if(!proto)
+L23: 	{
+L24: 		fprintf(stderr, "invalid protocol\n");
+L25: 		return;
+L26: 	}
+L27: 
+L28: 	UPNP_GetExternalIPAddress(urls->controlURL,
+L29: 	                          data->first.servicetype,
+L30: 							  externalIPAddress);
+L31: 	if(externalIPAddress[0])
+L32: 		printf("ExternalIPAddress = %s\n", externalIPAddress);
+L33: 	else
+L34: 		printf("GetExternalIPAddress failed.\n");
+L35: 
+L36: 	r = UPNP_AddPortMapping(urls->controlURL, data->first.servicetype,
+L37: 	                        eport, iport, iaddr, description,
+L38: 	                        proto, 0, leaseDuration);
+L39: 	if(r!=UPNPCOMMAND_SUCCESS)
+L40: 		printf("AddPortMapping(%s, %s, %s) failed with code %d (%s)\n",
+L41: 		       eport, iport, iaddr, r, strupnperror(r));
+L42: 
+L43: 	r = UPNP_GetSpecificPortMappingEntry(urls->controlURL,
+L44: 	                                 data->first.servicetype,
+L45:     	                             eport, proto,
+L46: 									 intClient, intPort, NULL/*desc*/,
+L47: 	                                 NULL/*enabled*/, duration);
+L48: 	if(r!=UPNPCOMMAND_SUCCESS)
+L49: 		printf("GetSpecificPortMappingEntry() failed with code %d (%s)\n",
+L50: 		       r, strupnperror(r));
+L51: 
+L52: 	if(intClient[0]) {
+L53: 		printf("InternalIP:Port = %s:%s\n", intClient, intPort);
+L54: 		printf("external %s:%s %s is redirected to internal %s:%s (duration=%s)\n",
+L55: 		       externalIPAddress, eport, proto, intClient, intPort, duration);
+L56: 	}
+L57: }
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/upnpc.c::('func', 'original_main', 'int', False, ('int', 'char**'))
+
+L001: int main(int argc, char ** argv)
+L002: {
+L003: 	char command = 0;
+L004: 	char ** commandargv = 0;
+L005: 	int commandargc = 0;
+L006: 	struct UPNPDev * devlist = 0;
+L007: 	char lanaddr[64];	/* my ip address on the LAN */
+L008: 	int i;
+L009: 	const char * rootdescurl = 0;
+L010: 	const char * multicastif = 0;
+L011: 	const char * minissdpdpath = 0;
+L012: 	int retcode = 0;
+L013: 	int error = 0;
+L014: 	int ipv6 = 0;
+L015: 	const char * description = 0;
+L016: 
+L017: #ifdef _WIN32
+L018: 	WSADATA wsaData;
+L019: 	int nResult = WSAStartup(MAKEWORD(2,2), &wsaData);
+L020: 	if(nResult != NO_ERROR)
+L021: 	{
+L022: 		fprintf(stderr, "WSAStartup() failed.\n");
+L023: 		return -1;
+L024: 	}
+L025: #endif
+L026:     printf("upnpc : miniupnpc library test client. (c) 2005-2013 Thomas Bernard\n");
+L027:     printf("Go to http://miniupnp.free.fr/ or http://miniupnp.tuxfamily.org/\n"
+L028: 	       "for more information.\n");
+L029: 	/* command line processing */
+L030: 	for(i=1; i<argc; i++)
+L031: 	{
+L032: 		if(argv[i][0] == '-')
+L033: 		{
+L034: 			if(argv[i][1] == 'u')
+L035: 				rootdescurl = argv[++i];
+L036: 			else if(argv[i][1] == 'm')
+L037: 				multicastif = argv[++i];
+L038: 			else if(argv[i][1] == 'p')
+L039: 				minissdpdpath = argv[++i];
+L040: 			else if(argv[i][1] == '6')
+L041: 				ipv6 = 1;
+L042: 			else if(argv[i][1] == 'e')
+L043: 				description = argv[++i];
+L044: 			else
+L045: 			{
+L046: 				command = argv[i][1];
+L047: 				i++;
+L048: 				commandargv = argv + i;
+L049: 				commandargc = argc - i;
+L050: 				break;
+L051: 			}
+L052: 		}
+L053: 		else
+L054: 		{
+L055: 			fprintf(stderr, "option '%s' invalid\n", argv[i]);
+L056: 		}
+L057: 	}
+L058: 
+L059: 	if(!command || (command == 'a' && commandargc<4)
+L060: 	   || (command == 'd' && argc<2)
+L061: 	   || (command == 'r' && argc<2)
+L062: 	   || (command == 'A' && commandargc<6)
+L063: 	   || (command == 'U' && commandargc<2)
+L064: 	   || (command == 'D' && commandargc<1))
+L065: 	{
+L066: 		fprintf(stderr, "Usage :\t%s [options] -a ip port external_port protocol [duration]\n\t\tAdd port redirection\n", argv[0]);
+L067: 		fprintf(stderr, "       \t%s [options] -d external_port protocol [port2 protocol2] [...]\n\t\tDelete port redirection\n", argv[0]);
+L068: 		fprintf(stderr, "       \t%s [options] -s\n\t\tGet Connection status\n", argv[0]);
+L069: 		fprintf(stderr, "       \t%s [options] -l\n\t\tList redirections\n", argv[0]);
+L070: 		fprintf(stderr, "       \t%s [options] -L\n\t\tList redirections (using GetListOfPortMappings, IGD v2)\n", argv[0]);
+L071: 		fprintf(stderr, "       \t%s [options] -r port1 protocol1 [port2 protocol2] [...]\n\t\tAdd all redirections to the current host\n", argv[0]);
+L072: 		fprintf(stderr, "       \t%s [options] -A remote_ip remote_port internal_ip internal_port protocol lease_time\n\t\tAdd Pinhole (for IGD:2 only)\n", argv[0]);
+L073: 		fprintf(stderr, "       \t%s [options] -U uniqueID new_lease_time\n\t\tUpdate Pinhole (for IGD:2 only)\n", argv[0]);
+L074: 		fprintf(stderr, "       \t%s [options] -C uniqueID\n\t\tCheck if Pinhole is Working (for IGD:2 only)\n", argv[0]);
+L075: 		fprintf(stderr, "       \t%s [options] -K uniqueID\n\t\tGet Number of packets going through the rule (for IGD:2 only)\n", argv[0]);
+L076: 		fprintf(stderr, "       \t%s [options] -D uniqueID\n\t\tDelete Pinhole (for IGD:2 only)\n", argv[0]);
+L077: 		fprintf(stderr, "       \t%s [options] -S\n\t\tGet Firewall status (for IGD:2 only)\n", argv[0]);
+L078: 		fprintf(stderr, "       \t%s [options] -G remote_ip remote_port internal_ip internal_port protocol\n\t\tGet Outbound Pinhole Timeout (for IGD:2 only)\n", argv[0]);
+L079: 		fprintf(stderr, "       \t%s [options] -P\n\t\tGet Presentation url\n", argv[0]);
+L080: 		fprintf(stderr, "\nprotocol is UDP or TCP\n");
+L081: 		fprintf(stderr, "Options:\n");
+L082: 		fprintf(stderr, "  -e description : set description for port mapping.\n");
+L083: 		fprintf(stderr, "  -6 : use ip v6 instead of ip v4.\n");
+L084: 		fprintf(stderr, "  -u url : bypass discovery process by providing the XML root description url.\n");
+L085: 		fprintf(stderr, "  -m address/interface : provide ip address (ip v4) or interface name (ip v4 or v6) to use for sending SSDP multicast packets.\n");
+L086: 		fprintf(stderr, "  -p path : use this path for MiniSSDPd socket.\n");
+L087: 		return 1;
+L088: 	}
+L089: 
+L090: 	if( rootdescurl
+L091: 	  || (devlist = upnpDiscover(2000, multicastif, minissdpdpath,
+L092: 	                             0/*sameport*/, ipv6, &error)))
+L093: 	{
+L094: 		struct UPNPDev * device;
+L095: 		struct UPNPUrls urls;
+L096: 		struct IGDdatas data;
+L097: 		if(devlist)
+L098: 		{
+L099: 			printf("List of UPNP devices found on the network :\n");
+L100: 			for(device = devlist; device; device = device->pNext)
+L101: 			{
+L102: 				printf(" desc: %s\n st: %s\n\n",
+L103: 					   device->descURL, device->st);
+L104: 			}
+L105: 		}
+L106: 		else
+L107: 		{
+L108: 			printf("upnpDiscover() error code=%d\n", error);
+L109: 		}
+L110: 		i = 1;
+L111: 		if( (rootdescurl && UPNP_GetIGDFromUrl(rootdescurl, &urls, &data, lanaddr, sizeof(lanaddr)))
+L112: 		  || (i = UPNP_GetValidIGD(devlist, &urls, &data, lanaddr, sizeof(lanaddr))))
+L113: 		{
+L114: 			switch(i) {
+L115: 			case 1:
+L116: 				printf("Found valid IGD : %s\n", urls.controlURL);
+L117: 				break;
+L118: 			case 2:
+L119: 				printf("Found a (not connected?) IGD : %s\n", urls.controlURL);
+L120: 				printf("Trying to continue anyway\n");
+L121: 				break;
+L122: 			case 3:
+L123: 				printf("UPnP device found. Is it an IGD ? : %s\n", urls.controlURL);
+L124: 				printf("Trying to continue anyway\n");
+L125: 				break;
+L126: 			default:
+L127: 				printf("Found device (igd ?) : %s\n", urls.controlURL);
+L128: 				printf("Trying to continue anyway\n");
+L129: 			}
+L130: 			printf("Local LAN ip address : %s\n", lanaddr);
+L131: 			#if 0
+L132: 			printf("getting \"%s\"\n", urls.ipcondescURL);
+L133: 			descXML = miniwget(urls.ipcondescURL, &descXMLsize);
+L134: 			if(descXML)
+L135: 			{
+L136: 				/*fwrite(descXML, 1, descXMLsize, stdout);*/
+L137: 				free(descXML); descXML = NULL;
+L138: 			}
+L139: 			#endif
+L140: 
+L141: 			switch(command)
+L142: 			{
+L143: 			case 'l':
+L144: 				DisplayInfos(&urls, &data);
+L145: 				ListRedirections(&urls, &data);
+L146: 				break;
+L147: 			case 'L':
+L148: 				NewListRedirections(&urls, &data);
+L149: 				break;
+L150: 			case 'a':
+L151: 				SetRedirectAndTest(&urls, &data,
+L152: 				                   commandargv[0], commandargv[1],
+L153: 				                   commandargv[2], commandargv[3],
+L154: 				                   (commandargc > 4)?commandargv[4]:"0",
+L155: 				                   description);
+L156: 				break;
+L157: 			case 'd':
+L158: 				for(i=0; i<commandargc; i+=2)
+L159: 				{
+L160: 					RemoveRedirect(&urls, &data, commandargv[i], commandargv[i+1]);
+L161: 				}
+L162: 				break;
+L163: 			case 's':
+L164: 				GetConnectionStatus(&urls, &data);
+L165: 				break;
+L166: 			case 'r':
+L167: 				for(i=0; i<commandargc; i+=2)
+L168: 				{
+L169: 					/*printf("port %s protocol %s\n", argv[i], argv[i+1]);*/
+L170: 					SetRedirectAndTest(&urls, &data,
+L171: 					                   lanaddr, commandargv[i],
+L172: 									   commandargv[i], commandargv[i+1], "0",
+L173: 					                   description);
+L174: 				}
+L175: 				break;
+L176: 			case 'A':
+L177: 				SetPinholeAndTest(&urls, &data,
+L178: 				                  commandargv[0], commandargv[1],
+L179: 				                  commandargv[2], commandargv[3],
+L180: 				                  commandargv[4], commandargv[5]);
+L181: 				break;
+L182: 			case 'U':
+L183: 				GetPinholeAndUpdate(&urls, &data,
+L184: 				                   commandargv[0], commandargv[1]);
+L185: 				break;
+L186: 			case 'C':
+L187: 				for(i=0; i<commandargc; i++)
+L188: 				{
+L189: 					CheckPinhole(&urls, &data, commandargv[i]);
+L190: 				}
+L191: 				break;
+L192: 			case 'K':
+L193: 				for(i=0; i<commandargc; i++)
+L194: 				{
+L195: 					GetPinholePackets(&urls, &data, commandargv[i]);
+L196: 				}
+L197: 				break;
+L198: 			case 'D':
+L199: 				for(i=0; i<commandargc; i++)
+L200: 				{
+L201: 					RemovePinhole(&urls, &data, commandargv[i]);
+L202: 				}
+L203: 				break;
+L204: 			case 'S':
+L205: 				GetFirewallStatus(&urls, &data);
+L206: 				break;
+L207: 			case 'G':
+L208: 				GetPinholeOutboundTimeout(&urls, &data,
+L209: 							commandargv[0], commandargv[1],
+L210: 							commandargv[2], commandargv[3],
+L211: 							commandargv[4]);
+L212: 				break;
+L213: 			case 'P':
+L214: 				printf("Presentation URL found:\n");
+L215: 				printf("            %s\n", data.presentationurl);
+L216: 				break;
+L217: 			default:
+L218: 				fprintf(stderr, "Unknown switch -%c\n", command);
+L219: 				retcode = 1;
+L220: 			}
+L221: 
+L222: 			FreeUPNPUrls(&urls);
+L223: 		}
+L224: 		else
+L225: 		{
+L226: 			fprintf(stderr, "No valid UPNP Internet Gateway Device found.\n");
+L227: 			retcode = 1;
+L228: 		}
+L229: 		freeUPNPDevlist(devlist); devlist = 0;
+L230: 	}
+L231: 	else
+L232: 	{
+L233: 		fprintf(stderr, "No IGD UPnP Device found on the network !\n");
+L234: 		retcode = 1;
+L235: 	}
+L236: 	return retcode;
+L237: }
+
+## Caller level 5
+
+### Caller function: /mnt/slicing/clones/miniupnp_3a87aa2f10bd/miniupnpc/miniupnpcmodule.c::('func', 'UPnP_selectigd', 'PyObject', True, ('UPnPObject*',))
+
+L01: static PyObject *
+L02: UPnP_selectigd(UPnPObject *self)
+L03: {
+L04: 	int r;
+L05: Py_BEGIN_ALLOW_THREADS
+L06: 	r = UPNP_GetValidIGD(self->devlist, &self->urls, &self->data,
+L07: 	                     self->lanaddr, sizeof(self->lanaddr));
+L08: Py_END_ALLOW_THREADS
+L09: 	if(r)
+L10: 	{
+L11: 		return Py_BuildValue("s", self->urls.controlURL);
+L12: 	}
+L13: 	else
+L14: 	{
+L15: 		/* TODO: have our own exception type ! */
+L16: 		PyErr_SetString(PyExc_Exception, "No UPnP device discovered");
+L17: 		return NULL;
+L18: 	}
+L19: }

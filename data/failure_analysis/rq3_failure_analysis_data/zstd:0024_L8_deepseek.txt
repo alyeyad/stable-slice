@@ -1,0 +1,30 @@
+{
+  "label": "TP",
+  "reason": "An attacker-controlled compressed input can cause normalizedCounter to contain more low‑probability symbols (value -1) than the allocated table size (tableSize). In FSEv07_buildDTable the loop writes to tableDecode[highThreshold--] and highThreshold, an unsigned variable, can wrap to a huge value when decremented beyond its lower bound, leading to an out‑of‑bounds write. No guard prevents the number of -1 entries from exceeding tableSize.",
+  "evidence": [
+    {
+      "file": "unknown",
+      "lines": "L23",
+      "role": "dangerous_sink",
+      "note": "tableDecode[highThreshold--].symbol = ... can index out of bounds when highThreshold overflows (wraps to a large value) after too many lowprob symbols."
+    },
+    {
+      "file": "unknown",
+      "lines": "L13-L14 (caller FSEv07_decompress)",
+      "role": "dangerous_source",
+      "note": "maxSymbolValue, tableLog, and normalizedCounter (counting) are filled from attacker-controlled compressed data (cSrc) by FSEv07_readNCount."
+    },
+    {
+      "file": "unknown",
+      "lines": "L20-L21 (caller FSEv07_decompress)",
+      "role": "taint_propagator",
+      "note": "Passes untrusted counting, maxSymbolValue, tableLog directly to FSEv07_buildDTable."
+    },
+    {
+      "file": "unknown",
+      "lines": "L21-L28 (in FSEv07_buildDTable)",
+      "role": "reachability",
+      "note": "Loop over s 0..maxSV1 is reachable; no check limits the number of -1 entries before writing."
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "label": "UNKNOWN",
+  "reason": "The index `ofCode` is used to read from `OF_base[]` without an explicit bounds check in this function. The comment asserts it is bounded by `MaxOff` through FSE table construction, but the table construction code is not provided, making it impossible to verify that the invariant holds against attacker-controlled compressed data. Without that verification, we cannot determine whether the array access can be out-of-bounds.",
+  "evidence": [
+    {
+      "file": "unknown",
+      "lines": "L36",
+      "role": "dangerous_sink",
+      "note": "Array access `OF_base[ofCode]` where `ofCode` is untrusted, could lead to out-of-bounds read if the FSE table construction does not enforce `ofCode <= MaxOff`."
+    },
+    {
+      "file": "unknown",
+      "lines": "L07",
+      "role": "dangerous_source",
+      "note": "`ofCode` obtained from `FSEv07_peekSymbol(&seqState->stateOffb)`, which originates from the compressed bitstream (attacker-controlled)."
+    },
+    {
+      "file": "unknown",
+      "lines": "L07",
+      "role": "mitigation",
+      "note": "Comment `/* <= maxOff, by table construction */` suggests a design contract, but no code guard is present in this function, and the contract cannot be verified without the table construction logic."
+    }
+  ]
+}

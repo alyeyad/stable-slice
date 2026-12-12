@@ -1,0 +1,25 @@
+Looking at this finding, I need to trace the `strcpy` calls in `NUM_numpart_to_char` to determine if they can overflow the destination buffer `Np->inout_p`.
+
+**Key strcpy calls in the flagged function:**
+- L039: `strcpy(Np->inout_p, Np->L_negative_sign)`
+- L041: `strcpy(Np->inout_p, Np->L_positive_sign)`
+- L107: `strcpy(Np->inout_p, Np->decimal)`
+- L117: `strcpy(Np->inout_p, Np->decimal)`
+- L177: `strcpy(Np->inout_p, Np->L_negative_sign)`
+- L179: `strcpy(Np->inout_p, Np->L_positive_sign)`
+
+**Tracing the buffer allocation:**
+
+In `NUM_processor` (caller level 1), `Np->inout` is set from the `inout` parameter. In `numeric_to_number` (caller level 2), `inout` is `VARDATA(value)` — the raw text input data — and `numstr` is the output buffer allocated as `(len * NUM_MAX_ITEM_SIZ) + 1` bytes.
+
+Wait — looking more carefully at `NUM_processor` L023: `NUM_processor(format, &Num, VARDATA(value), numstr, ...)`. Here `inout = VARDATA(value)` (the input text) and `number = numstr`. Since `is_to_char = false`, `Np->inout = VARDATA(value)` and `Np->inout_p` iterates over the input.
+
+The `inout_p` pointer walks over `VARDATA(value)`, which has size `VARSIZE(value) - VARHDRSZ`. The loop in `NUM_processor` has a guard at L178: `if (Np->inout_p >= Np->inout + from_char_input_len) break;` — but this check happens at the **top** of the loop iteration, before `NUM_numpart_to_char` is called. The `strcpy` calls inside `NUM_numpart_to_char` write locale-derived strings (L_negative_sign, L_positive_sign, decimal) to `Np->inout_p` without checking remaining buffer space. These locale strings could be multi-byte and could overflow the input buffer.
+
+However, this is the `from_char` (input) path. The `inout` buffer here is `VARDATA(value)` — a read-only palloc'd text datum. Writing to it is undefined behavior, but more importantly, the `strcpy` calls could write beyond the end of the input text buffer.
+
+The locale strings (`L_negative_sign`, `L_positive_sign`, `decimal`) come from locale settings and could be longer than 1 byte. The bounds check only prevents entering the loop body when already past the end, but doesn't account for multi-byte writes within the loop.
+
+This is a genuine potential buffer overflow — the `strcpy` writes locale-derived strings to `Np->inout_p` without verifying remaining space in the `inout` buffer.
+
+{"label":"TP","reason":"In the from_char path, Np->inout_p points into VARDATA(value) (sized VARSIZE(value)-VARHDRSZ). The loop guard in NUM_processor only checks that inout_p hasn't exceeded the buffer before entering each iteration, but the strcpy calls inside NUM_numpart_to_char (writing L_negative_sign, L_positive_sign, or decimal locale strings) can write multiple bytes past the current position without any remaining-space check, potentially overflowing the input text buffer.","evidence":[{"file":"src/backend/utils/adt/formatting.c","lines":"L039,L041,L107,L117,L177,L179","role":"dangerous_sink","note":"strcpy calls writing locale-derived strings (L_negative_sign, L_positive_sign, decimal) to Np->inout_p with no bounds check on remaining buffer space"},{"file":"src/backend/utils/adt/formatting.c","lines":"L023-L024","role":"dangerous_source","note":"In numeric_to_number, inout=VARDATA(value) is the raw input text buffer of size VARSIZE(value)-VARHDRSZ; this becomes Np->inout and Np->inout_p in the from_char path"},{"file":"src/backend/utils/adt/formatting.c","lines":"L178-L179","role":"mitigation","note":"Loop guard checks inout_p >= inout+from_char_input_len before each iteration, but does not prevent multi-byte strcpy from writing past the end within a single iteration"},{"file":"src/backend/utils/adt/formatting.c","lines":"L171","role":"taint_propagator","note":"Np->inout_p is initialized to Np->inout (the input buffer) and advanced through the loop, passed to NUM_numpart_to_char on each digit/decimal action"}]}

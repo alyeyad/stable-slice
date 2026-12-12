@@ -1,0 +1,30 @@
+{
+  "label": "TP",
+  "reason": "tableLog and normalizedCounter are attacker-controlled. tableLog can be 0 (no lower bound check), making tableSize=1 and highThreshold=0. If normalizedCounter contains more symbols with value -1 than tableSize, highThreshold decrements below 0, causing a write before tableDecode (buffer underflow).",
+  "evidence": [
+    {
+      "file": "/home/alye/sniptest/cloned/zstd/lib/common/fse_decompress.c",
+      "lines": "L01",
+      "role": "dangerous_source",
+      "note": "normalizedCounter and tableLog are derived from attacker-controlled compressed input."
+    },
+    {
+      "file": "/home/alye/sniptest/cloned/zstd/lib/common/fse_decompress.c",
+      "lines": "L08-L09",
+      "role": "taint_propagator",
+      "note": "tableSize and highThreshold computed from tableLog."
+    },
+    {
+      "file": "/home/alye/sniptest/cloned/zstd/lib/common/fse_decompress.c",
+      "lines": "L12-L13",
+      "role": "mitigation",
+      "note": "Only upper bounds enforced; no lower bound on tableLog or number of -1 entries."
+    },
+    {
+      "file": "/home/alye/sniptest/cloned/zstd/lib/common/fse_decompress.c",
+      "lines": "L22-L23",
+      "role": "dangerous_sink",
+      "note": "If highThreshold becomes negative, tableDecode[negative_index] writes out-of-bounds before the allocation."
+    }
+  ]
+}

@@ -1,0 +1,650 @@
+### SAST finding
+Warning type: CWE-120: Buffer Copy without Checking Size of Input ('Classic Buffer Overflow')
+Warning code line: NUM_numpart_to_char(NUMProc *Np, int id)
+
+### Function containing the warning line
+// Enclosing function body 1
+L001: static void
+L002: NUM_numpart_to_char(NUMProc *Np, int id)
+L003: {
+L004: 	int			end;
+L005: 
+L006: 	if (IS_ROMAN(Np->Num))
+L007: 		return;
+L008: 
+L009: 	/* Note: in this elog() output not set '\0' in 'inout' */
+L010: 
+L011: #ifdef DEBUG_TO_FROM_CHAR
+L012: 
+L013: 	/*
+L014: 	 * Np->num_curr is number of current item in format-picture, it is not
+L015: 	 * current position in inout!
+L016: 	 */
+L017: 	elog(DEBUG_elog_output,
+L018: 		 "SIGN_WROTE: %d, CURRENT: %d, NUMBER_P: \"%s\", INOUT: \"%s\"",
+L019: 		 Np->sign_wrote,
+L020: 		 Np->num_curr,
+L021: 		 Np->number_p,
+L022: 		 Np->inout);
+L023: #endif
+L024: 	Np->num_in = FALSE;
+L025: 
+L026: 	/*
+L027: 	 * Write sign if real number will write to output Note: IS_PREDEC_SPACE()
+L028: 	 * handle "9.9" --> " .1"
+L029: 	 */
+L030: 	if (Np->sign_wrote == FALSE &&
+L031: 		(Np->num_curr >= Np->out_pre_spaces || (IS_ZERO(Np->Num) && Np->Num->zero_start == Np->num_curr)) &&
+L032: 		(IS_PREDEC_SPACE(Np) == FALSE || (Np->last_relevant && *Np->last_relevant == '.')))
+L033: 	{
+L034: 		if (IS_LSIGN(Np->Num))
+L035: 		{
+L036: 			if (Np->Num->lsign == NUM_LSIGN_PRE)
+L037: 			{
+L038: 				if (Np->sign == '-')
+L039: 					strcpy(Np->inout_p, Np->L_negative_sign);
+L040: 				else
+L041: 					strcpy(Np->inout_p, Np->L_positive_sign);
+L042: 				Np->inout_p += strlen(Np->inout_p);
+L043: 				Np->sign_wrote = TRUE;
+L044: 			}
+L045: 		}
+L046: 		else if (IS_BRACKET(Np->Num))
+L047: 		{
+L048: 			*Np->inout_p = Np->sign == '+' ? ' ' : '<';
+L049: 			++Np->inout_p;
+L050: 			Np->sign_wrote = TRUE;
+L051: 		}
+L052: 		else if (Np->sign == '+')
+L053: 		{
+L054: 			if (!IS_FILLMODE(Np->Num))
+L055: 			{
+L056: 				*Np->inout_p = ' ';		/* Write + */
+L057: 				++Np->inout_p;
+L058: 			}
+L059: 			Np->sign_wrote = TRUE;
+L060: 		}
+L061: 		else if (Np->sign == '-')
+L062: 		{						/* Write - */
+L063: 			*Np->inout_p = '-';
+L064: 			++Np->inout_p;
+L065: 			Np->sign_wrote = TRUE;
+L066: 		}
+L067: 	}
+L068: 
+L069: 
+L070: 	/*
+L071: 	 * digits / FM / Zero / Dec. point
+L072: 	 */
+L073: 	if (id == NUM_9 || id == NUM_0 || id == NUM_D || id == NUM_DEC)
+L074: 	{
+L075: 		if (Np->num_curr < Np->out_pre_spaces &&
+L076: 			(Np->Num->zero_start > Np->num_curr || !IS_ZERO(Np->Num)))
+L077: 		{
+L078: 			/*
+L079: 			 * Write blank space
+L080: 			 */
+L081: 			if (!IS_FILLMODE(Np->Num))
+L082: 			{
+L083: 				*Np->inout_p = ' ';		/* Write ' ' */
+L084: 				++Np->inout_p;
+L085: 			}
+L086: 		}
+L087: 		else if (IS_ZERO(Np->Num) &&
+L088: 				 Np->num_curr < Np->out_pre_spaces &&
+L089: 				 Np->Num->zero_start <= Np->num_curr)
+L090: 		{
+L091: 			/*
+L092: 			 * Write ZERO
+L093: 			 */
+L094: 			*Np->inout_p = '0'; /* Write '0' */
+L095: 			++Np->inout_p;
+L096: 			Np->num_in = TRUE;
+L097: 		}
+L098: 		else
+L099: 		{
+L100: 			/*
+L101: 			 * Write Decimal point
+L102: 			 */
+L103: 			if (*Np->number_p == '.')
+L104: 			{
+L105: 				if (!Np->last_relevant || *Np->last_relevant != '.')
+L106: 				{
+L107: 					strcpy(Np->inout_p, Np->decimal);	/* Write DEC/D */
+L108: 					Np->inout_p += strlen(Np->inout_p);
+L109: 				}
+L110: 
+L111: 				/*
+L112: 				 * Ora 'n' -- FM9.9 --> 'n.'
+L113: 				 */
+L114: 				else if (IS_FILLMODE(Np->Num) &&
+L115: 						 Np->last_relevant && *Np->last_relevant == '.')
+L116: 				{
+L117: 					strcpy(Np->inout_p, Np->decimal);	/* Write DEC/D */
+L118: 					Np->inout_p += strlen(Np->inout_p);
+L119: 				}
+L120: 			}
+L121: 			else
+L122: 			{
+L123: 				/*
+L124: 				 * Write Digits
+L125: 				 */
+L126: 				if (Np->last_relevant && Np->number_p > Np->last_relevant &&
+L127: 					id != NUM_0)
+L128: 					;
+L129: 
+L130: 				/*
+L131: 				 * '0.1' -- 9.9 --> '  .1'
+L132: 				 */
+L133: 				else if (IS_PREDEC_SPACE(Np))
+L134: 				{
+L135: 					if (!IS_FILLMODE(Np->Num))
+L136: 					{
+L137: 						*Np->inout_p = ' ';
+L138: 						++Np->inout_p;
+L139: 					}
+L140: 
+L141: 					/*
+L142: 					 * '0' -- FM9.9 --> '0.'
+L143: 					 */
+L144: 					else if (Np->last_relevant && *Np->last_relevant == '.')
+L145: 					{
+L146: 						*Np->inout_p = '0';
+L147: 						++Np->inout_p;
+L148: 					}
+L149: 				}
+L150: 				else
+L151: 				{
+L152: 					*Np->inout_p = *Np->number_p;		/* Write DIGIT */
+L153: 					++Np->inout_p;
+L154: 					Np->num_in = TRUE;
+L155: 				}
+L156: 			}
+L157: 			/* do no exceed string length */
+L158: 			if (*Np->number_p)
+L159: 				++Np->number_p;
+L160: 		}
+L161: 
+L162: 		end = Np->num_count + (Np->out_pre_spaces ? 1 : 0) + (IS_DECIMAL(Np->Num) ? 1 : 0);
+L163: 
+L164: 		if (Np->last_relevant && Np->last_relevant == Np->number_p)
+L165: 			end = Np->num_curr;
+L166: 
+L167: 		if (Np->num_curr + 1 == end)
+L168: 		{
+L169: 			if (Np->sign_wrote == TRUE && IS_BRACKET(Np->Num))
+L170: 			{
+L171: 				*Np->inout_p = Np->sign == '+' ? ' ' : '>';
+L172: 				++Np->inout_p;
+L173: 			}
+L174: 			else if (IS_LSIGN(Np->Num) && Np->Num->lsign == NUM_LSIGN_POST)
+L175: 			{
+L176: 				if (Np->sign == '-')
+L177: 					strcpy(Np->inout_p, Np->L_negative_sign);
+L178: 				else
+L179: 					strcpy(Np->inout_p, Np->L_positive_sign);
+L180: 				Np->inout_p += strlen(Np->inout_p);
+L181: 			}
+L182: 		}
+L183: 	}
+L184: 
+L185: 	++Np->num_curr;
+L186: }
+
+### Caller Context
+## Caller level 1
+
+### Caller function: /mnt/slicing/clones/postgres_0150ab567bcf/src/backend/utils/adt/formatting.c::('func', 'NUM_processor', 'char', True, ('FormatNode*', 'NUMDesc*', 'char*', 'char*', 'int', 'int', 'int', 'bool', 'Oid'))
+
+L001: static char *
+L002: NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
+L003: 			  char *number, int from_char_input_len, int to_char_out_pre_spaces,
+L004: 			  int sign, bool is_to_char, Oid collid)
+L005: {
+L006: 	FormatNode *n;
+L007: 	NUMProc		_Np,
+L008: 			   *Np = &_Np;
+L009: 
+L010: 	MemSet(Np, 0, sizeof(NUMProc));
+L011: 
+L012: 	Np->Num = Num;
+L013: 	Np->is_to_char = is_to_char;
+L014: 	Np->number = number;
+L015: 	Np->inout = inout;
+L016: 	Np->last_relevant = NULL;
+L017: 	Np->read_post = 0;
+L018: 	Np->read_pre = 0;
+L019: 	Np->read_dec = FALSE;
+L020: 
+L021: 	if (Np->Num->zero_start)
+L022: 		--Np->Num->zero_start;
+L023: 
+L024: 	if (IS_EEEE(Np->Num))
+L025: 	{
+L026: 		if (!Np->is_to_char)
+L027: 			ereport(ERROR,
+L028: 					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+L029: 					 errmsg("\"EEEE\" not supported for input")));
+L030: 		return strcpy(inout, number);
+L031: 	}
+L032: 
+L033: 	/*
+L034: 	 * Roman correction
+L035: 	 */
+L036: 	if (IS_ROMAN(Np->Num))
+L037: 	{
+L038: 		if (!Np->is_to_char)
+L039: 			ereport(ERROR,
+L040: 					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+L041: 					 errmsg("\"RN\" not supported for input")));
+L042: 
+L043: 		Np->Num->lsign = Np->Num->pre_lsign_num = Np->Num->post =
+L044: 			Np->Num->pre = Np->out_pre_spaces = Np->sign = 0;
+L045: 
+L046: 		if (IS_FILLMODE(Np->Num))
+L047: 		{
+L048: 			Np->Num->flag = 0;
+L049: 			Np->Num->flag |= NUM_F_FILLMODE;
+L050: 		}
+L051: 		else
+L052: 			Np->Num->flag = 0;
+L053: 		Np->Num->flag |= NUM_F_ROMAN;
+L054: 	}
+L055: 
+L056: 	/*
+L057: 	 * Sign
+L058: 	 */
+L059: 	if (is_to_char)
+L060: 	{
+L061: 		Np->sign = sign;
+L062: 
+L063: 		/* MI/PL/SG - write sign itself and not in number */
+L064: 		if (IS_PLUS(Np->Num) || IS_MINUS(Np->Num))
+L065: 		{
+L066: 			if (IS_PLUS(Np->Num) && IS_MINUS(Np->Num) == FALSE)
+L067: 				Np->sign_wrote = FALSE; /* need sign */
+L068: 			else
+L069: 				Np->sign_wrote = TRUE;	/* needn't sign */
+L070: 		}
+L071: 		else
+L072: 		{
+L073: 			if (Np->sign != '-')
+L074: 			{
+L075: 				if (IS_BRACKET(Np->Num) && IS_FILLMODE(Np->Num))
+L076: 					Np->Num->flag &= ~NUM_F_BRACKET;
+L077: 				if (IS_MINUS(Np->Num))
+L078: 					Np->Num->flag &= ~NUM_F_MINUS;
+L079: 			}
+L080: 			else if (Np->sign != '+' && IS_PLUS(Np->Num))
+L081: 				Np->Num->flag &= ~NUM_F_PLUS;
+L082: 
+L083: 			if (Np->sign == '+' && IS_FILLMODE(Np->Num) && IS_LSIGN(Np->Num) == FALSE)
+L084: 				Np->sign_wrote = TRUE;	/* needn't sign */
+L085: 			else
+L086: 				Np->sign_wrote = FALSE; /* need sign */
+L087: 
+L088: 			if (Np->Num->lsign == NUM_LSIGN_PRE && Np->Num->pre == Np->Num->pre_lsign_num)
+L089: 				Np->Num->lsign = NUM_LSIGN_POST;
+L090: 		}
+L091: 	}
+L092: 	else
+L093: 		Np->sign = FALSE;
+L094: 
+L095: 	/*
+L096: 	 * Count
+L097: 	 */
+L098: 	Np->num_count = Np->Num->post + Np->Num->pre - 1;
+L099: 
+L100: 	if (is_to_char)
+L101: 	{
+L102: 		Np->out_pre_spaces = to_char_out_pre_spaces;
+L103: 
+L104: 		if (IS_FILLMODE(Np->Num) && IS_DECIMAL(Np->Num))
+L105: 		{
+L106: 			Np->last_relevant = get_last_relevant_decnum(Np->number);
+L107: 
+L108: 			/*
+L109: 			 * If any '0' specifiers are present, make sure we don't strip
+L110: 			 * those digits.
+L111: 			 */
+L112: 			if (Np->last_relevant && Np->Num->zero_end > Np->out_pre_spaces)
+L113: 			{
+L114: 				char	   *last_zero;
+L115: 
+L116: 				last_zero = Np->number + (Np->Num->zero_end - Np->out_pre_spaces);
+L117: 				if (Np->last_relevant < last_zero)
+L118: 					Np->last_relevant = last_zero;
+L119: 			}
+L120: 		}
+L121: 
+L122: 		if (Np->sign_wrote == FALSE && Np->out_pre_spaces == 0)
+L123: 			++Np->num_count;
+L124: 	}
+L125: 	else
+L126: 	{
+L127: 		Np->out_pre_spaces = 0;
+L128: 		*Np->number = ' ';		/* sign space */
+L129: 		*(Np->number + 1) = '\0';
+L130: 	}
+L131: 
+L132: 	Np->num_in = 0;
+L133: 	Np->num_curr = 0;
+L134: 
+L135: #ifdef DEBUG_TO_FROM_CHAR
+L136: 	elog(DEBUG_elog_output,
+L137: 		 "\n\tSIGN: '%c'\n\tNUM: '%s'\n\tPRE: %d\n\tPOST: %d\n\tNUM_COUNT: %d\n\tNUM_PRE: %d\n\tSIGN_WROTE: %s\n\tZERO: %s\n\tZERO_START: %d\n\tZERO_END: %d\n\tLAST_RELEVANT: %s\n\tBRACKET: %s\n\tPLUS: %s\n\tMINUS: %s\n\tFILLMODE: %s\n\tROMAN: %s\n\tEEEE: %s",
+L138: 		 Np->sign,
+L139: 		 Np->number,
+L140: 		 Np->Num->pre,
+L141: 		 Np->Num->post,
+L142: 		 Np->num_count,
+L143: 		 Np->out_pre_spaces,
+L144: 		 Np->sign_wrote ? "Yes" : "No",
+L145: 		 IS_ZERO(Np->Num) ? "Yes" : "No",
+L146: 		 Np->Num->zero_start,
+L147: 		 Np->Num->zero_end,
+L148: 		 Np->last_relevant ? Np->last_relevant : "<not set>",
+L149: 		 IS_BRACKET(Np->Num) ? "Yes" : "No",
+L150: 		 IS_PLUS(Np->Num) ? "Yes" : "No",
+L151: 		 IS_MINUS(Np->Num) ? "Yes" : "No",
+L152: 		 IS_FILLMODE(Np->Num) ? "Yes" : "No",
+L153: 		 IS_ROMAN(Np->Num) ? "Yes" : "No",
+L154: 		 IS_EEEE(Np->Num) ? "Yes" : "No"
+L155: 		);
+L156: #endif
+L157: 
+L158: 	/*
+L159: 	 * Locale
+L160: 	 */
+L161: 	NUM_prepare_locale(Np);
+L162: 
+L163: 	/*
+L164: 	 * Processor direct cycle
+L165: 	 */
+L166: 	if (Np->is_to_char)
+L167: 		Np->number_p = Np->number;
+L168: 	else
+L169: 		Np->number_p = Np->number + 1;	/* first char is space for sign */
+L170: 
+L171: 	for (n = node, Np->inout_p = Np->inout; n->type != NODE_TYPE_END; n++)
+L172: 	{
+L173: 		if (!Np->is_to_char)
+L174: 		{
+L175: 			/*
+L176: 			 * Check non-string inout end
+L177: 			 */
+L178: 			if (Np->inout_p >= Np->inout + from_char_input_len)
+L179: 				break;
+L180: 		}
+L181: 
+L182: 		/*
+L183: 		 * Format pictures actions
+L184: 		 */
+L185: 		if (n->type == NODE_TYPE_ACTION)
+L186: 		{
+L187: 			/*
+L188: 			 * Create/reading digit/zero/blank/sing
+L189: 			 *
+L190: 			 * 'NUM_S' note: The locale sign is anchored to number and we
+L191: 			 * read/write it when we work with first or last number
+L192: 			 * (NUM_0/NUM_9). This is reason why NUM_S missing in follow
+L193: 			 * switch().
+L194: 			 */
+L195: 			switch (n->key->id)
+L196: 			{
+L197: 				case NUM_9:
+L198: 				case NUM_0:
+L199: 				case NUM_DEC:
+L200: 				case NUM_D:
+L201: 					if (Np->is_to_char)
+L202: 					{
+L203: 						NUM_numpart_to_char(Np, n->key->id);
+L204: 						continue;		/* for() */
+L205: 					}
+L206: 					else
+L207: 					{
+L208: 						NUM_numpart_from_char(Np, n->key->id, from_char_input_len);
+L209: 						break;	/* switch() case: */
+L210: 					}
+L211: 
+L212: 				case NUM_COMMA:
+L213: 					if (Np->is_to_char)
+L214: 					{
+L215: 						if (!Np->num_in)
+L216: 						{
+L217: 							if (IS_FILLMODE(Np->Num))
+L218: 								continue;
+L219: 							else
+L220: 								*Np->inout_p = ' ';
+L221: 						}
+L222: 						else
+L223: 							*Np->inout_p = ',';
+L224: 					}
+L225: 					else
+L226: 					{
+L227: 						if (!Np->num_in)
+L228: 						{
+L229: 							if (IS_FILLMODE(Np->Num))
+L230: 								continue;
+L231: 						}
+L232: 					}
+L233: 					break;
+L234: 
+L235: 				case NUM_G:
+L236: 					if (Np->is_to_char)
+L237: 					{
+L238: 						if (!Np->num_in)
+L239: 						{
+L240: 							if (IS_FILLMODE(Np->Num))
+L241: 								continue;
+L242: 							else
+L243: 							{
+L244: 								int			x = strlen(Np->L_thousands_sep);
+L245: 
+L246: 								memset(Np->inout_p, ' ', x);
+L247: 								Np->inout_p += x - 1;
+L248: 							}
+L249: 						}
+L250: 						else
+L251: 						{
+L252: 							strcpy(Np->inout_p, Np->L_thousands_sep);
+L253: 							Np->inout_p += strlen(Np->inout_p) - 1;
+L254: 						}
+L255: 					}
+L256: 					else
+L257: 					{
+L258: 						if (!Np->num_in)
+L259: 						{
+L260: 							if (IS_FILLMODE(Np->Num))
+L261: 								continue;
+L262: 						}
+L263: 						Np->inout_p += strlen(Np->L_thousands_sep) - 1;
+L264: 					}
+L265: 					break;
+L266: 
+L267: 				case NUM_L:
+L268: 					if (Np->is_to_char)
+L269: 					{
+L270: 						strcpy(Np->inout_p, Np->L_currency_symbol);
+L271: 						Np->inout_p += strlen(Np->inout_p) - 1;
+L272: 					}
+L273: 					else
+L274: 						Np->inout_p += strlen(Np->L_currency_symbol) - 1;
+L275: 					break;
+L276: 
+L277: 				case NUM_RN:
+L278: 					if (IS_FILLMODE(Np->Num))
+L279: 					{
+L280: 						strcpy(Np->inout_p, Np->number_p);
+L281: 						Np->inout_p += strlen(Np->inout_p) - 1;
+L282: 					}
+L283: 					else
+L284: 					{
+L285: 						sprintf(Np->inout_p, "%15s", Np->number_p);
+L286: 						Np->inout_p += strlen(Np->inout_p) - 1;
+L287: 					}
+L288: 					break;
+L289: 
+L290: 				case NUM_rn:
+L291: 					if (IS_FILLMODE(Np->Num))
+L292: 					{
+L293: 						strcpy(Np->inout_p, asc_tolower_z(Np->number_p));
+L294: 						Np->inout_p += strlen(Np->inout_p) - 1;
+L295: 					}
+L296: 					else
+L297: 					{
+L298: 						sprintf(Np->inout_p, "%15s", asc_tolower_z(Np->number_p));
+L299: 						Np->inout_p += strlen(Np->inout_p) - 1;
+L300: 					}
+L301: 					break;
+L302: 
+L303: 				case NUM_th:
+L304: 					if (IS_ROMAN(Np->Num) || *Np->number == '#' ||
+L305: 						Np->sign == '-' || IS_DECIMAL(Np->Num))
+L306: 						continue;
+L307: 
+L308: 					if (Np->is_to_char)
+L309: 						strcpy(Np->inout_p, get_th(Np->number, TH_LOWER));
+L310: 					Np->inout_p += 1;
+L311: 					break;
+L312: 
+L313: 				case NUM_TH:
+L314: 					if (IS_ROMAN(Np->Num) || *Np->number == '#' ||
+L315: 						Np->sign == '-' || IS_DECIMAL(Np->Num))
+L316: 						continue;
+L317: 
+L318: 					if (Np->is_to_char)
+L319: 						strcpy(Np->inout_p, get_th(Np->number, TH_UPPER));
+L320: 					Np->inout_p += 1;
+L321: 					break;
+L322: 
+L323: 				case NUM_MI:
+L324: 					if (Np->is_to_char)
+L325: 					{
+L326: 						if (Np->sign == '-')
+L327: 							*Np->inout_p = '-';
+L328: 						else if (IS_FILLMODE(Np->Num))
+L329: 							continue;
+L330: 						else
+L331: 							*Np->inout_p = ' ';
+L332: 					}
+L333: 					else
+L334: 					{
+L335: 						if (*Np->inout_p == '-')
+L336: 							*Np->number = '-';
+L337: 					}
+L338: 					break;
+L339: 
+L340: 				case NUM_PL:
+L341: 					if (Np->is_to_char)
+L342: 					{
+L343: 						if (Np->sign == '+')
+L344: 							*Np->inout_p = '+';
+L345: 						else if (IS_FILLMODE(Np->Num))
+L346: 							continue;
+L347: 						else
+L348: 							*Np->inout_p = ' ';
+L349: 					}
+L350: 					else
+L351: 					{
+L352: 						if (*Np->inout_p == '+')
+L353: 							*Np->number = '+';
+L354: 					}
+L355: 					break;
+L356: 
+L357: 				case NUM_SG:
+L358: 					if (Np->is_to_char)
+L359: 						*Np->inout_p = Np->sign;
+L360: 
+L361: 					else
+L362: 					{
+L363: 						if (*Np->inout_p == '-')
+L364: 							*Np->number = '-';
+L365: 						else if (*Np->inout_p == '+')
+L366: 							*Np->number = '+';
+L367: 					}
+L368: 					break;
+L369: 
+L370: 
+L371: 				default:
+L372: 					continue;
+L373: 					break;
+L374: 			}
+L375: 		}
+L376: 		else
+L377: 		{
+L378: 			/*
+L379: 			 * Remove to output char from input in TO_CHAR
+L380: 			 */
+L381: 			if (Np->is_to_char)
+L382: 				*Np->inout_p = n->character;
+L383: 		}
+L384: 		Np->inout_p++;
+L385: 	}
+L386: 
+L387: 	if (Np->is_to_char)
+L388: 	{
+L389: 		*Np->inout_p = '\0';
+L390: 		return Np->inout;
+L391: 	}
+L392: 	else
+L393: 	{
+L394: 		if (*(Np->number_p - 1) == '.')
+L395: 			*(Np->number_p - 1) = '\0';
+L396: 		else
+L397: 			*Np->number_p = '\0';
+L398: 
+L399: 		/*
+L400: 		 * Correction - precision of dec. number
+L401: 		 */
+L402: 		Np->Num->post = Np->read_post;
+L403: 
+L404: #ifdef DEBUG_TO_FROM_CHAR
+L405: 		elog(DEBUG_elog_output, "TO_NUMBER (number): '%s'", Np->number);
+L406: #endif
+L407: 		return Np->number;
+L408: 	}
+L409: }
+
+## Caller level 2
+
+### Caller function: /mnt/slicing/clones/postgres_0150ab567bcf/src/backend/utils/adt/formatting.c::('func', 'PG_FUNCTION_ARGS', 'numeric_to_number', False, ())
+
+L01: numeric_to_number(PG_FUNCTION_ARGS)
+L02: {
+L03: 	text	   *value = PG_GETARG_TEXT_P(0);
+L04: 	text	   *fmt = PG_GETARG_TEXT_P(1);
+L05: 	NUMDesc		Num;
+L06: 	Datum		result;
+L07: 	FormatNode *format;
+L08: 	char	   *numstr;
+L09: 	bool		shouldFree;
+L10: 	int			len = 0;
+L11: 	int			scale,
+L12: 				precision;
+L13: 
+L14: 	len = VARSIZE(fmt) - VARHDRSZ;
+L15: 
+L16: 	if (len <= 0 || len >= INT_MAX / NUM_MAX_ITEM_SIZ)
+L17: 		PG_RETURN_NULL();
+L18: 
+L19: 	format = NUM_cache(len, &Num, fmt, &shouldFree);
+L20: 
+L21: 	numstr = (char *) palloc((len * NUM_MAX_ITEM_SIZ) + 1);
+L22: 
+L23: 	NUM_processor(format, &Num, VARDATA(value), numstr,
+L24: 				  VARSIZE(value) - VARHDRSZ, 0, 0, false, PG_GET_COLLATION());
+L25: 
+L26: 	scale = Num.post;
+L27: 	precision = Max(0, Num.pre) + scale;
+L28: 
+L29: 	if (shouldFree)
+L30: 		pfree(format);
+L31: 
+L32: 	result = DirectFunctionCall3(numeric_in,
+L33: 								 CStringGetDatum(numstr),
+L34: 								 ObjectIdGetDatum(InvalidOid),
+L35: 					  Int32GetDatum(((precision << 16) | scale) + VARHDRSZ));
+L36: 	pfree(numstr);
+L37: 	return result;
+L38: }

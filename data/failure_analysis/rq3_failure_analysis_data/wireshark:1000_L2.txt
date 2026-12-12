@@ -1,0 +1,188 @@
+### SAST finding
+Warning type: CWE-119: Improper Restriction of Operations within the Bounds of a Memory Buffer
+Warning code line: parse_cosine_packet(FILE_T fh, struct wtap_pkthdr *phdr, Buffer *buf,
+
+### Function containing the warning line
+// Enclosing function body 1
+L001: static gboolean
+L002: parse_cosine_packet(FILE_T fh, struct wtap_pkthdr *phdr, Buffer *buf,
+L003:     char *line, int *err, gchar **err_info)
+L004: {
+L005: 	union wtap_pseudo_header *pseudo_header = &phdr->pseudo_header;
+L006: 	int	num_items_scanned;
+L007: 	int	yy, mm, dd, hr, min, sec, csec, pkt_len;
+L008: 	int	pro, off, pri, rm, error;
+L009: 	guint	code1, code2;
+L010: 	char	if_name[COSINE_MAX_IF_NAME_LEN] = "", direction[6] = "";
+L011: 	struct	tm tm;
+L012: 	guint8 *pd;
+L013: 	int	i, hex_lines, n, caplen = 0;
+L014: 
+L015: 	if (sscanf(line, "%4d-%2d-%2d,%2d:%2d:%2d.%9d:",
+L016: 		   &yy, &mm, &dd, &hr, &min, &sec, &csec) == 7) {
+L017: 		/* appears to be output to a control blade */
+L018: 		num_items_scanned = sscanf(line,
+L019: 		   "%4d-%2d-%2d,%2d:%2d:%2d.%9d: %5s (%127[A-Za-z0-9/:]), Length:%9d, Pro:%9d, Off:%9d, Pri:%9d, RM:%9d, Err:%9d [%8x, %8x]",
+L020: 			&yy, &mm, &dd, &hr, &min, &sec, &csec,
+L021: 				   direction, if_name, &pkt_len,
+L022: 				   &pro, &off, &pri, &rm, &error,
+L023: 				   &code1, &code2);
+L024: 
+L025: 		if (num_items_scanned != 17) {
+L026: 			*err = WTAP_ERR_BAD_FILE;
+L027: 			*err_info = g_strdup("cosine: purported control blade line doesn't have code values");
+L028: 			return FALSE;
+L029: 		}
+L030: 	} else {
+L031: 		/* appears to be output to PE */
+L032: 		num_items_scanned = sscanf(line,
+L033: 		   "%5s (%127[A-Za-z0-9/:]), Length:%9d, Pro:%9d, Off:%9d, Pri:%9d, RM:%9d, Err:%9d [%8x, %8x]",
+L034: 				   direction, if_name, &pkt_len,
+L035: 				   &pro, &off, &pri, &rm, &error,
+L036: 				   &code1, &code2);
+L037: 
+L038: 		if (num_items_scanned != 10) {
+L039: 			*err = WTAP_ERR_BAD_FILE;
+L040: 			*err_info = g_strdup("cosine: header line is neither control blade nor PE output");
+L041: 			return FALSE;
+L042: 		}
+L043: 		yy = mm = dd = hr = min = sec = csec = 0;
+L044: 	}
+L045: 	if (pkt_len < 0) {
+L046: 		*err = WTAP_ERR_BAD_FILE;
+L047: 		*err_info = g_strdup("cosine: packet header has a negative packet length");
+L048: 		return FALSE;
+L049: 	}
+L050: 	if (pkt_len > WTAP_MAX_PACKET_SIZE) {
+L051: 		/*
+L052: 		 * Probably a corrupt capture file; don't blow up trying
+L053: 		 * to allocate space for an immensely-large packet.
+L054: 		 */
+L055: 		*err = WTAP_ERR_BAD_FILE;
+L056: 		*err_info = g_strdup_printf("cosine: File has %u-byte packet, bigger than maximum of %u",
+L057: 		    pkt_len, WTAP_MAX_PACKET_SIZE);
+L058: 		return FALSE;
+L059: 	}
+L060: 
+L061: 	phdr->rec_type = REC_TYPE_PACKET;
+L062: 	phdr->presence_flags = WTAP_HAS_TS|WTAP_HAS_CAP_LEN;
+L063: 	tm.tm_year = yy - 1900;
+L064: 	tm.tm_mon = mm - 1;
+L065: 	tm.tm_mday = dd;
+L066: 	tm.tm_hour = hr;
+L067: 	tm.tm_min = min;
+L068: 	tm.tm_sec = sec;
+L069: 	tm.tm_isdst = -1;
+L070: 	phdr->ts.secs = mktime(&tm);
+L071: 	phdr->ts.nsecs = csec * 10000000;
+L072: 	phdr->len = pkt_len;
+L073: 
+L074: 	/* XXX need to handle other encapsulations like Cisco HDLC,
+L075: 	   Frame Relay and ATM */
+L076: 	if (strncmp(if_name, "TEST:", 5) == 0) {
+L077: 		pseudo_header->cosine.encap = COSINE_ENCAP_TEST;
+L078: 	} else if (strncmp(if_name, "PPoATM:", 7) == 0) {
+L079: 		pseudo_header->cosine.encap = COSINE_ENCAP_PPoATM;
+L080: 	} else if (strncmp(if_name, "PPoFR:", 6) == 0) {
+L081: 		pseudo_header->cosine.encap = COSINE_ENCAP_PPoFR;
+L082: 	} else if (strncmp(if_name, "ATM:", 4) == 0) {
+L083: 		pseudo_header->cosine.encap = COSINE_ENCAP_ATM;
+L084: 	} else if (strncmp(if_name, "FR:", 3) == 0) {
+L085: 		pseudo_header->cosine.encap = COSINE_ENCAP_FR;
+L086: 	} else if (strncmp(if_name, "HDLC:", 5) == 0) {
+L087: 		pseudo_header->cosine.encap = COSINE_ENCAP_HDLC;
+L088: 	} else if (strncmp(if_name, "PPP:", 4) == 0) {
+L089: 		pseudo_header->cosine.encap = COSINE_ENCAP_PPP;
+L090: 	} else if (strncmp(if_name, "ETH:", 4) == 0) {
+L091: 		pseudo_header->cosine.encap = COSINE_ENCAP_ETH;
+L092: 	} else {
+L093: 		pseudo_header->cosine.encap = COSINE_ENCAP_UNKNOWN;
+L094: 	}
+L095: 	if (strncmp(direction, "l2-tx", 5) == 0) {
+L096: 		pseudo_header->cosine.direction = COSINE_DIR_TX;
+L097: 	} else if (strncmp(direction, "l2-rx", 5) == 0) {
+L098: 		pseudo_header->cosine.direction = COSINE_DIR_RX;
+L099: 	}
+L100: 	g_strlcpy(pseudo_header->cosine.if_name, if_name,
+L101: 		COSINE_MAX_IF_NAME_LEN);
+L102: 	pseudo_header->cosine.pro = pro;
+L103: 	pseudo_header->cosine.off = off;
+L104: 	pseudo_header->cosine.pri = pri;
+L105: 	pseudo_header->cosine.rm = rm;
+L106: 	pseudo_header->cosine.err = error;
+L107: 
+L108: 	/* Make sure we have enough room for the packet */
+L109: 	ws_buffer_assure_space(buf, pkt_len);
+L110: 	pd = ws_buffer_start_ptr(buf);
+L111: 
+L112: 	/* Calculate the number of hex dump lines, each
+L113: 	 * containing 16 bytes of data */
+L114: 	hex_lines = pkt_len / 16 + ((pkt_len % 16) ? 1 : 0);
+L115: 
+L116: 	for (i = 0; i < hex_lines; i++) {
+L117: 		if (file_gets(line, COSINE_LINE_LENGTH, fh) == NULL) {
+L118: 			*err = file_error(fh, err_info);
+L119: 			if (*err == 0) {
+L120: 				*err = WTAP_ERR_SHORT_READ;
+L121: 			}
+L122: 			return FALSE;
+L123: 		}
+L124: 		if (empty_line(line)) {
+L125: 			break;
+L126: 		}
+L127: 		if ((n = parse_single_hex_dump_line(line, pd, i*16)) == -1) {
+L128: 			*err = WTAP_ERR_BAD_FILE;
+L129: 			*err_info = g_strdup("cosine: hex dump line doesn't have 16 numbers");
+L130: 			return FALSE;
+L131: 		}
+L132: 		caplen += n;
+L133: 	}
+L134: 	phdr->caplen = caplen;
+L135: 	return TRUE;
+L136: }
+
+### Caller Context
+## Caller level 1
+
+### Caller function: /mnt/slicing/clones/wireshark_a66628e425db/wiretap/cosine.c::('func', 'cosine_read', 'gboolean', True, ('wtap*', 'int*', 'gchar**', 'gint64*'))
+
+L01: static gboolean cosine_read(wtap *wth, int *err, gchar **err_info,
+L02:     gint64 *data_offset)
+L03: {
+L04: 	gint64	offset;
+L05: 	char	line[COSINE_LINE_LENGTH];
+L06: 
+L07: 	/* Find the next packet */
+L08: 	offset = cosine_seek_next_packet(wth, err, err_info, line);
+L09: 	if (offset < 0)
+L10: 		return FALSE;
+L11: 	*data_offset = offset;
+L12: 
+L13: 	/* Parse the header and convert the ASCII hex dump to binary data */
+L14: 	return parse_cosine_packet(wth->fh, &wth->phdr, wth->frame_buffer,
+L15: 	    line, err, err_info);
+L16: }
+
+### Caller function: /mnt/slicing/clones/wireshark_a66628e425db/wiretap/cosine.c::('func', 'cosine_seek_read', 'gboolean', True, ('wtap*', 'gint64', 'struct wtap_pkthdr*', 'Buffer*', 'int*', 'gchar**'))
+
+L01: static gboolean
+L02: cosine_seek_read(wtap *wth, gint64 seek_off, struct wtap_pkthdr *phdr,
+L03: 	Buffer *buf, int *err, gchar **err_info)
+L04: {
+L05: 	char	line[COSINE_LINE_LENGTH];
+L06: 
+L07: 	if (file_seek(wth->random_fh, seek_off, SEEK_SET, err) == -1)
+L08: 		return FALSE;
+L09: 
+L10: 	if (file_gets(line, COSINE_LINE_LENGTH, wth->random_fh) == NULL) {
+L11: 		*err = file_error(wth->random_fh, err_info);
+L12: 		if (*err == 0) {
+L13: 			*err = WTAP_ERR_SHORT_READ;
+L14: 		}
+L15: 		return FALSE;
+L16: 	}
+L17: 
+L18: 	/* Parse the header and convert the ASCII hex dump to binary data */
+L19: 	return parse_cosine_packet(wth->random_fh, phdr, buf, line, err,
+L20: 	    err_info);
+L21: }

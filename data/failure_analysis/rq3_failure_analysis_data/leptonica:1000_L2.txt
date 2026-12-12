@@ -1,0 +1,181 @@
+### SAST finding
+Warning type: CWE-119: Improper Restriction of Operations within the Bounds of a Memory Buffer
+Warning code line: pixHtmlViewer(const char  *dirin,
+
+### Function containing the warning line
+// Enclosing function body 1
+L001: static l_int32
+L002: pixHtmlViewer(const char  *dirin,
+L003:               const char  *dirout,
+L004:               const char  *rootname,
+L005:               l_int32      thumbwidth,
+L006:               l_int32      viewwidth)
+L007: {
+L008: char      *fname, *fullname, *outname;
+L009: char      *mainname, *linkname, *linknameshort;
+L010: char      *viewfile, *thumbfile;
+L011: char      *shtml, *slink;
+L012: char       charbuf[512];
+L013: char       htmlstring[] = "<html>";
+L014: char       framestring[] = "</frameset></html>";
+L015: l_int32    i, nfiles, index, w, d, nimages, ret;
+L016: l_float32  factor;
+L017: PIX       *pix, *pixthumb, *pixview;
+L018: SARRAY    *safiles, *sathumbs, *saviews, *sahtml, *salink;
+L019: 
+L020:     PROCNAME("pixHtmlViewer");
+L021: 
+L022:     if (!dirin)
+L023:         return ERROR_INT("dirin not defined", procName, 1);
+L024:     if (!dirout)
+L025:         return ERROR_INT("dirout not defined", procName, 1);
+L026:     if (!rootname)
+L027:         return ERROR_INT("rootname not defined", procName, 1);
+L028: 
+L029:     if (thumbwidth == 0)
+L030:         thumbwidth = DEFAULT_THUMB_WIDTH;
+L031:     if (thumbwidth < MIN_THUMB_WIDTH) {
+L032:         L_WARNING("thumbwidth too small; using min value\n", procName);
+L033:         thumbwidth = MIN_THUMB_WIDTH;
+L034:     }
+L035:     if (viewwidth == 0)
+L036:         viewwidth = DEFAULT_VIEW_WIDTH;
+L037:     if (viewwidth < MIN_VIEW_WIDTH) {
+L038:         L_WARNING("viewwidth too small; using min value\n", procName);
+L039:         viewwidth = MIN_VIEW_WIDTH;
+L040:     }
+L041: 
+L042:         /* Make the output directory if it doesn't already exist */
+L043: #ifndef _WIN32
+L044:     snprintf(charbuf, sizeof(charbuf), "mkdir -p %s", dirout);
+L045:     ret = system(charbuf);
+L046: #else
+L047:     ret = CreateDirectory(dirout, NULL) ? 0 : 1;
+L048: #endif  /* !_WIN32 */
+L049:     if (ret) {
+L050:         L_ERROR("output directory %s not made\n", procName, dirout);
+L051:         return 1;
+L052:     }
+L053: 
+L054:         /* Capture the filenames in the input directory */
+L055:     if ((safiles = getFilenamesInDirectory(dirin)) == NULL)
+L056:         return ERROR_INT("safiles not made", procName, 1);
+L057: 
+L058:         /* Generate output text file names */
+L059:     snprintf(charbuf, sizeof(charbuf), "%s/%s.html", dirout, rootname);
+L060:     mainname = stringNew(charbuf);
+L061:     snprintf(charbuf, sizeof(charbuf), "%s/%s-links.html", dirout, rootname);
+L062:     linkname = stringNew(charbuf);
+L063:     linknameshort = stringJoin(rootname, "-links.html");
+L064: 
+L065:         /* Generate the thumbs and views */
+L066:     sathumbs = sarrayCreate(0);
+L067:     saviews = sarrayCreate(0);
+L068:     nfiles = sarrayGetCount(safiles);
+L069:     index = 0;
+L070:     for (i = 0; i < nfiles; i++) {
+L071:         fname = sarrayGetString(safiles, i, L_NOCOPY);
+L072:         fullname = genPathname(dirin, fname);
+L073:         fprintf(stderr, "name: %s\n", fullname);
+L074:         if ((pix = pixRead(fullname)) == NULL) {
+L075:             fprintf(stderr, "file %s not a readable image\n", fullname);
+L076:             lept_free(fullname);
+L077:             continue;
+L078:         }
+L079:         lept_free(fullname);
+L080: 
+L081:             /* Make and store the thumbnail images */
+L082:         pixGetDimensions(pix, &w, NULL, &d);
+L083:         factor = (l_float32)thumbwidth / (l_float32)w;
+L084:         pixthumb = pixScale(pix, factor, factor);
+L085:         snprintf(charbuf, sizeof(charbuf), "%s_thumb_%03d", rootname, index);
+L086:         sarrayAddString(sathumbs, charbuf, L_COPY);
+L087:         outname = genPathname(dirout, charbuf);
+L088:         WriteFormattedPix(outname, pixthumb);
+L089:         lept_free(outname);
+L090:         pixDestroy(&pixthumb);
+L091: 
+L092:             /* Make and store the view images */
+L093:         factor = (l_float32)viewwidth / (l_float32)w;
+L094:         if (factor >= 1.0)
+L095:             pixview = pixClone(pix);   /* no upscaling */
+L096:         else
+L097:             pixview = pixScale(pix, factor, factor);
+L098:         snprintf(charbuf, sizeof(charbuf), "%s_view_%03d", rootname, index);
+L099:         sarrayAddString(saviews, charbuf, L_COPY);
+L100:         outname = genPathname(dirout, charbuf);
+L101:         WriteFormattedPix(outname, pixview);
+L102:         lept_free(outname);
+L103:         pixDestroy(&pixview);
+L104:         pixDestroy(&pix);
+L105:         index++;
+L106:     }
+L107: 
+L108:         /* Generate the main html file */
+L109:     sahtml = sarrayCreate(0);
+L110:     sarrayAddString(sahtml, htmlstring, L_COPY);
+L111:     sprintf(charbuf, "<frameset cols=\"%d, *\">", thumbwidth + 30);
+L112:     sarrayAddString(sahtml, charbuf, L_COPY);
+L113:     sprintf(charbuf, "<frame name=\"thumbs\" src=\"%s\">", linknameshort);
+L114:     sarrayAddString(sahtml, charbuf, L_COPY);
+L115:     sprintf(charbuf, "<frame name=\"views\" src=\"%s\">",
+L116:             sarrayGetString(saviews, 0, L_NOCOPY));
+L117:     sarrayAddString(sahtml, charbuf, L_COPY);
+L118:     sarrayAddString(sahtml, framestring, L_COPY);
+L119:     shtml = sarrayToString(sahtml, 1);
+L120:     l_binaryWrite(mainname, "w", shtml, strlen(shtml));
+L121:     fprintf(stderr, "******************************************\n"
+L122:                     "Writing html file: %s\n"
+L123:                     "******************************************\n", mainname);
+L124:     lept_free(shtml);
+L125:     lept_free(mainname);
+L126: 
+L127:         /* Generate the link html file */
+L128:     nimages = sarrayGetCount(saviews);
+L129:     fprintf(stderr, "num. images = %d\n", nimages);
+L130:     salink = sarrayCreate(0);
+L131:     for (i = 0; i < nimages; i++) {
+L132:         viewfile = sarrayGetString(saviews, i, L_NOCOPY);
+L133:         thumbfile = sarrayGetString(sathumbs, i, L_NOCOPY);
+L134:         sprintf(charbuf, "<a href=\"%s\" TARGET=views><img src=\"%s\"></a>",
+L135:             viewfile, thumbfile);
+L136:         sarrayAddString(salink, charbuf, L_COPY);
+L137:     }
+L138:     slink = sarrayToString(salink, 1);
+L139:     l_binaryWrite(linkname, "w", slink, strlen(slink));
+L140:     lept_free(slink);
+L141:     lept_free(linkname);
+L142:     lept_free(linknameshort);
+L143:     sarrayDestroy(&safiles);
+L144:     sarrayDestroy(&sathumbs);
+L145:     sarrayDestroy(&saviews);
+L146:     sarrayDestroy(&sahtml);
+L147:     sarrayDestroy(&salink);
+L148:     return 0;
+L149: }
+
+### Caller Context
+## Caller level 1
+
+### Caller function: /mnt/slicing/clones/leptonica_c1079bb8e77c/prog/htmlviewer.c::('func', 'original_main', 'int', False, ('int', 'char**'))
+
+L01: int main(int    argc,
+L02:          char **argv)
+L03: {
+L04: char        *dirin, *dirout, *rootname;
+L05: l_int32      thumbwidth, viewwidth;
+L06: static char  mainName[] = "htmlviewer";
+L07: 
+L08:     if (argc != 6)
+L09:         return ERROR_INT(
+L10:             " Syntax:  htmlviewer dirin dirout rootname thumbwidth viewwidth",
+L11:              mainName, 1);
+L12: 
+L13:     dirin = argv[1];
+L14:     dirout = argv[2];
+L15:     rootname = argv[3];
+L16:     thumbwidth = atoi(argv[4]);
+L17:     viewwidth = atoi(argv[5]);
+L18:     pixHtmlViewer(dirin, dirout, rootname, thumbwidth, viewwidth);
+L19:     return 0;
+L20: }

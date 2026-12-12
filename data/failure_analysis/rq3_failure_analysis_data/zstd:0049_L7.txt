@@ -1,0 +1,553 @@
+### SAST finding
+Warning type: CWE-119: Improper Restriction of Operations within the Bounds of a Memory Buffer
+Warning code line:             offset = OF_base[ofCode] + BITv07_readBits(&(seqState->DStream), ofBits);   /* <=  (ZSTDv07_WINDOWLOG_MAX-1) bits */
+
+### Function containing the warning line
+// Enclosing function body 1
+L01: static seq_t ZSTDv07_decodeSequence(seqState_t* seqState)
+L02: {
+L03:     seq_t seq;
+L04: 
+L05:     U32 const llCode = FSEv07_peekSymbol(&(seqState->stateLL));
+L06:     U32 const mlCode = FSEv07_peekSymbol(&(seqState->stateML));
+L07:     U32 const ofCode = FSEv07_peekSymbol(&(seqState->stateOffb));   /* <= maxOff, by table construction */
+L08: 
+L09:     U32 const llBits = LL_bits[llCode];
+L10:     U32 const mlBits = ML_bits[mlCode];
+L11:     U32 const ofBits = ofCode;
+L12:     U32 const totalBits = llBits+mlBits+ofBits;
+L13: 
+L14:     static const U32 LL_base[MaxLL+1] = {
+L15:                              0,  1,  2,  3,  4,  5,  6,  7,  8,  9,   10,    11,    12,    13,    14,     15,
+L16:                             16, 18, 20, 22, 24, 28, 32, 40, 48, 64, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000,
+L17:                             0x2000, 0x4000, 0x8000, 0x10000 };
+L18: 
+L19:     static const U32 ML_base[MaxML+1] = {
+L20:                              3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13,   14,    15,    16,    17,    18,
+L21:                             19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,   30,    31,    32,    33,    34,
+L22:                             35, 37, 39, 41, 43, 47, 51, 59, 67, 83, 99, 0x83, 0x103, 0x203, 0x403, 0x803,
+L23:                             0x1003, 0x2003, 0x4003, 0x8003, 0x10003 };
+L24: 
+L25:     static const U32 OF_base[MaxOff+1] = {
+L26:                  0,        1,       1,       5,     0xD,     0x1D,     0x3D,     0x7D,
+L27:                  0xFD,   0x1FD,   0x3FD,   0x7FD,   0xFFD,   0x1FFD,   0x3FFD,   0x7FFD,
+L28:                  0xFFFD, 0x1FFFD, 0x3FFFD, 0x7FFFD, 0xFFFFD, 0x1FFFFD, 0x3FFFFD, 0x7FFFFD,
+L29:                  0xFFFFFD, 0x1FFFFFD, 0x3FFFFFD, 0x7FFFFFD, 0xFFFFFFD };
+L30: 
+L31:     /* sequence */
+L32:     {   size_t offset;
+L33:         if (!ofCode)
+L34:             offset = 0;
+L35:         else {
+L36:             offset = OF_base[ofCode] + BITv07_readBits(&(seqState->DStream), ofBits);   /* <=  (ZSTDv07_WINDOWLOG_MAX-1) bits */
+L37:             if (MEM_32bits()) BITv07_reloadDStream(&(seqState->DStream));
+L38:         }
+L39: 
+L40:         if (ofCode <= 1) {
+L41:             if ((llCode == 0) & (offset <= 1)) offset = 1-offset;
+L42:             if (offset) {
+L43:                 size_t const temp = seqState->prevOffset[offset];
+L44:                 if (offset != 1) seqState->prevOffset[2] = seqState->prevOffset[1];
+L45:                 seqState->prevOffset[1] = seqState->prevOffset[0];
+L46:                 seqState->prevOffset[0] = offset = temp;
+L47:             } else {
+L48:                 offset = seqState->prevOffset[0];
+L49:             }
+L50:         } else {
+L51:             seqState->prevOffset[2] = seqState->prevOffset[1];
+L52:             seqState->prevOffset[1] = seqState->prevOffset[0];
+L53:             seqState->prevOffset[0] = offset;
+L54:         }
+L55:         seq.offset = offset;
+L56:     }
+L57: 
+L58:     seq.matchLength = ML_base[mlCode] + ((mlCode>31) ? BITv07_readBits(&(seqState->DStream), mlBits) : 0);   /* <=  16 bits */
+L59:     if (MEM_32bits() && (mlBits+llBits>24)) BITv07_reloadDStream(&(seqState->DStream));
+L60: 
+L61:     seq.litLength = LL_base[llCode] + ((llCode>15) ? BITv07_readBits(&(seqState->DStream), llBits) : 0);   /* <=  16 bits */
+L62:     if (MEM_32bits() ||
+L63:        (totalBits > 64 - 7 - (LLFSELog+MLFSELog+OffFSELog)) ) BITv07_reloadDStream(&(seqState->DStream));
+L64: 
+L65:     /* ANS state update */
+L66:     FSEv07_updateState(&(seqState->stateLL), &(seqState->DStream));   /* <=  9 bits */
+L67:     FSEv07_updateState(&(seqState->stateML), &(seqState->DStream));   /* <=  9 bits */
+L68:     if (MEM_32bits()) BITv07_reloadDStream(&(seqState->DStream));     /* <= 18 bits */
+L69:     FSEv07_updateState(&(seqState->stateOffb), &(seqState->DStream)); /* <=  8 bits */
+L70: 
+L71:     return seq;
+L72: }
+
+### Caller Context
+## Caller level 1
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v07.c::('func', 'ZSTDv07_decompressSequences', 'size_t', True, ('ZSTDv07_DCtx*', 'void*', 'size_t', 'constvoid*', 'size_t'))
+
+L01: static size_t ZSTDv07_decompressSequences(
+L02:                                ZSTDv07_DCtx* dctx,
+L03:                                void* dst, size_t maxDstSize,
+L04:                          const void* seqStart, size_t seqSize)
+L05: {
+L06:     const BYTE* ip = (const BYTE*)seqStart;
+L07:     const BYTE* const iend = ip + seqSize;
+L08:     BYTE* const ostart = (BYTE* const)dst;
+L09:     BYTE* const oend = ostart + maxDstSize;
+L10:     BYTE* op = ostart;
+L11:     const BYTE* litPtr = dctx->litPtr;
+L12:     const BYTE* const litEnd = litPtr + dctx->litSize;
+L13:     FSEv07_DTable* DTableLL = dctx->LLTable;
+L14:     FSEv07_DTable* DTableML = dctx->MLTable;
+L15:     FSEv07_DTable* DTableOffb = dctx->OffTable;
+L16:     const BYTE* const base = (const BYTE*) (dctx->base);
+L17:     const BYTE* const vBase = (const BYTE*) (dctx->vBase);
+L18:     const BYTE* const dictEnd = (const BYTE*) (dctx->dictEnd);
+L19:     int nbSeq;
+L20: 
+L21:     /* Build Decoding Tables */
+L22:     {   size_t const seqHSize = ZSTDv07_decodeSeqHeaders(&nbSeq, DTableLL, DTableML, DTableOffb, dctx->fseEntropy, ip, seqSize);
+L23:         if (ZSTDv07_isError(seqHSize)) return seqHSize;
+L24:         ip += seqHSize;
+L25:     }
+L26: 
+L27:     /* Regen sequences */
+L28:     if (nbSeq) {
+L29:         seqState_t seqState;
+L30:         dctx->fseEntropy = 1;
+L31:         { U32 i; for (i=0; i<ZSTDv07_REP_INIT; i++) seqState.prevOffset[i] = dctx->rep[i]; }
+L32:         { size_t const errorCode = BITv07_initDStream(&(seqState.DStream), ip, iend-ip);
+L33:           if (ERR_isError(errorCode)) return ERROR(corruption_detected); }
+L34:         FSEv07_initDState(&(seqState.stateLL), &(seqState.DStream), DTableLL);
+L35:         FSEv07_initDState(&(seqState.stateOffb), &(seqState.DStream), DTableOffb);
+L36:         FSEv07_initDState(&(seqState.stateML), &(seqState.DStream), DTableML);
+L37: 
+L38:         for ( ; (BITv07_reloadDStream(&(seqState.DStream)) <= BITv07_DStream_completed) && nbSeq ; ) {
+L39:             nbSeq--;
+L40:             {   seq_t const sequence = ZSTDv07_decodeSequence(&seqState);
+L41:                 size_t const oneSeqSize = ZSTDv07_execSequence(op, oend, sequence, &litPtr, litEnd, base, vBase, dictEnd);
+L42:                 if (ZSTDv07_isError(oneSeqSize)) return oneSeqSize;
+L43:                 op += oneSeqSize;
+L44:         }   }
+L45: 
+L46:         /* check if reached exact end */
+L47:         if (nbSeq) return ERROR(corruption_detected);
+L48:         /* save reps for next block */
+L49:         { U32 i; for (i=0; i<ZSTDv07_REP_INIT; i++) dctx->rep[i] = (U32)(seqState.prevOffset[i]); }
+L50:     }
+L51: 
+L52:     /* last literal segment */
+L53:     {   size_t const lastLLSize = litEnd - litPtr;
+L54:         //if (litPtr > litEnd) return ERROR(corruption_detected);   /* too many literals already used */
+L55:         if (lastLLSize > (size_t)(oend-op)) return ERROR(dstSize_tooSmall);
+L56:         memcpy(op, litPtr, lastLLSize);
+L57:         op += lastLLSize;
+L58:     }
+L59: 
+L60:     return op-ostart;
+L61: }
+
+## Caller level 2
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v07.c::('func', 'ZSTDv07_decompressBlock_internal', 'size_t', True, ('ZSTDv07_DCtx*', 'void*', 'size_t', 'constvoid*', 'size_t'))
+
+L01: static size_t ZSTDv07_decompressBlock_internal(ZSTDv07_DCtx* dctx,
+L02:                             void* dst, size_t dstCapacity,
+L03:                       const void* src, size_t srcSize)
+L04: {   /* blockType == blockCompressed */
+L05:     const BYTE* ip = (const BYTE*)src;
+L06: 
+L07:     if (srcSize >= ZSTDv07_BLOCKSIZE_ABSOLUTEMAX) return ERROR(srcSize_wrong);
+L08: 
+L09:     /* Decode literals sub-block */
+L10:     {   size_t const litCSize = ZSTDv07_decodeLiteralsBlock(dctx, src, srcSize);
+L11:         if (ZSTDv07_isError(litCSize)) return litCSize;
+L12:         ip += litCSize;
+L13:         srcSize -= litCSize;
+L14:     }
+L15:     return ZSTDv07_decompressSequences(dctx, dst, dstCapacity, ip, srcSize);
+L16: }
+
+## Caller level 3
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v07.c::('func', 'ZSTDv07_decompressBlock', 'size_t', False, ('ZSTDv07_DCtx*', 'void*', 'size_t', 'constvoid*', 'size_t'))
+
+L01: size_t ZSTDv07_decompressBlock(ZSTDv07_DCtx* dctx,
+L02:                             void* dst, size_t dstCapacity,
+L03:                       const void* src, size_t srcSize)
+L04: {
+L05:     size_t dSize;
+L06:     ZSTDv07_checkContinuity(dctx, dst);
+L07:     dSize = ZSTDv07_decompressBlock_internal(dctx, dst, dstCapacity, src, srcSize);
+L08:     dctx->previousDstEnd = (char*)dst + dSize;
+L09:     return dSize;
+L10: }
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v07.c::('func', 'ZSTDv07_decompressContinue', 'size_t', False, ('ZSTDv07_DCtx*', 'void*', 'size_t', 'constvoid*', 'size_t'))
+
+L01: size_t ZSTDv07_decompressContinue(ZSTDv07_DCtx* dctx, void* dst, size_t dstCapacity, const void* src, size_t srcSize)
+L02: {
+L03:     /* Sanity check */
+L04:     if (srcSize != dctx->expected) return ERROR(srcSize_wrong);
+L05:     if (dstCapacity) ZSTDv07_checkContinuity(dctx, dst);
+L06: 
+L07:     switch (dctx->stage)
+L08:     {
+L09:     case ZSTDds_getFrameHeaderSize :
+L10:         if (srcSize != ZSTDv07_frameHeaderSize_min) return ERROR(srcSize_wrong);   /* impossible */
+L11:         if ((MEM_readLE32(src) & 0xFFFFFFF0U) == ZSTDv07_MAGIC_SKIPPABLE_START) {
+L12:             memcpy(dctx->headerBuffer, src, ZSTDv07_frameHeaderSize_min);
+L13:             dctx->expected = ZSTDv07_skippableHeaderSize - ZSTDv07_frameHeaderSize_min; /* magic number + skippable frame length */
+L14:             dctx->stage = ZSTDds_decodeSkippableHeader;
+L15:             return 0;
+L16:         }
+L17:         dctx->headerSize = ZSTDv07_frameHeaderSize(src, ZSTDv07_frameHeaderSize_min);
+L18:         if (ZSTDv07_isError(dctx->headerSize)) return dctx->headerSize;
+L19:         memcpy(dctx->headerBuffer, src, ZSTDv07_frameHeaderSize_min);
+L20:         if (dctx->headerSize > ZSTDv07_frameHeaderSize_min) {
+L21:             dctx->expected = dctx->headerSize - ZSTDv07_frameHeaderSize_min;
+L22:             dctx->stage = ZSTDds_decodeFrameHeader;
+L23:             return 0;
+L24:         }
+L25:         dctx->expected = 0;   /* not necessary to copy more */
+L26: 	/* fall-through */
+L27:     case ZSTDds_decodeFrameHeader:
+L28:         {   size_t result;
+L29:             memcpy(dctx->headerBuffer + ZSTDv07_frameHeaderSize_min, src, dctx->expected);
+L30:             result = ZSTDv07_decodeFrameHeader(dctx, dctx->headerBuffer, dctx->headerSize);
+L31:             if (ZSTDv07_isError(result)) return result;
+L32:             dctx->expected = ZSTDv07_blockHeaderSize;
+L33:             dctx->stage = ZSTDds_decodeBlockHeader;
+L34:             return 0;
+L35:         }
+L36:     case ZSTDds_decodeBlockHeader:
+L37:         {   blockProperties_t bp;
+L38:             size_t const cBlockSize = ZSTDv07_getcBlockSize(src, ZSTDv07_blockHeaderSize, &bp);
+L39:             if (ZSTDv07_isError(cBlockSize)) return cBlockSize;
+L40:             if (bp.blockType == bt_end) {
+L41:                 if (dctx->fParams.checksumFlag) {
+L42:                     U64 const h64 = XXH64_digest(&dctx->xxhState);
+L43:                     U32 const h32 = (U32)(h64>>11) & ((1<<22)-1);
+L44:                     const BYTE* const ip = (const BYTE*)src;
+L45:                     U32 const check32 = ip[2] + (ip[1] << 8) + ((ip[0] & 0x3F) << 16);
+L46:                     if (check32 != h32) return ERROR(checksum_wrong);
+L47:                 }
+L48:                 dctx->expected = 0;
+L49:                 dctx->stage = ZSTDds_getFrameHeaderSize;
+L50:             } else {
+L51:                 dctx->expected = cBlockSize;
+L52:                 dctx->bType = bp.blockType;
+L53:                 dctx->stage = ZSTDds_decompressBlock;
+L54:             }
+L55:             return 0;
+L56:         }
+L57:     case ZSTDds_decompressBlock:
+L58:         {   size_t rSize;
+L59:             switch(dctx->bType)
+L60:             {
+L61:             case bt_compressed:
+L62:                 rSize = ZSTDv07_decompressBlock_internal(dctx, dst, dstCapacity, src, srcSize);
+L63:                 break;
+L64:             case bt_raw :
+L65:                 rSize = ZSTDv07_copyRawBlock(dst, dstCapacity, src, srcSize);
+L66:                 break;
+L67:             case bt_rle :
+L68:                 return ERROR(GENERIC);   /* not yet handled */
+L69:                 break;
+L70:             case bt_end :   /* should never happen (filtered at phase 1) */
+L71:                 rSize = 0;
+L72:                 break;
+L73:             default:
+L74:                 return ERROR(GENERIC);   /* impossible */
+L75:             }
+L76:             dctx->stage = ZSTDds_decodeBlockHeader;
+L77:             dctx->expected = ZSTDv07_blockHeaderSize;
+L78:             dctx->previousDstEnd = (char*)dst + rSize;
+L79:             if (ZSTDv07_isError(rSize)) return rSize;
+L80:             if (dctx->fParams.checksumFlag) XXH64_update(&dctx->xxhState, dst, rSize);
+L81:             return rSize;
+L82:         }
+L83:     case ZSTDds_decodeSkippableHeader:
+L84:         {   memcpy(dctx->headerBuffer + ZSTDv07_frameHeaderSize_min, src, dctx->expected);
+L85:             dctx->expected = MEM_readLE32(dctx->headerBuffer + 4);
+L86:             dctx->stage = ZSTDds_skipFrame;
+L87:             return 0;
+L88:         }
+L89:     case ZSTDds_skipFrame:
+L90:         {   dctx->expected = 0;
+L91:             dctx->stage = ZSTDds_getFrameHeaderSize;
+L92:             return 0;
+L93:         }
+L94:     default:
+L95:         return ERROR(GENERIC);   /* impossible */
+L96:     }
+L97: }
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v07.c::('func', 'ZSTDv07_decompressFrame', 'size_t', True, ('ZSTDv07_DCtx*', 'void*', 'size_t', 'constvoid*', 'size_t'))
+
+L01: static size_t ZSTDv07_decompressFrame(ZSTDv07_DCtx* dctx,
+L02:                                  void* dst, size_t dstCapacity,
+L03:                                  const void* src, size_t srcSize)
+L04: {
+L05:     const BYTE* ip = (const BYTE*)src;
+L06:     const BYTE* const iend = ip + srcSize;
+L07:     BYTE* const ostart = (BYTE* const)dst;
+L08:     BYTE* const oend = ostart + dstCapacity;
+L09:     BYTE* op = ostart;
+L10:     size_t remainingSize = srcSize;
+L11: 
+L12:     /* check */
+L13:     if (srcSize < ZSTDv07_frameHeaderSize_min+ZSTDv07_blockHeaderSize) return ERROR(srcSize_wrong);
+L14: 
+L15:     /* Frame Header */
+L16:     {   size_t const frameHeaderSize = ZSTDv07_frameHeaderSize(src, ZSTDv07_frameHeaderSize_min);
+L17:         if (ZSTDv07_isError(frameHeaderSize)) return frameHeaderSize;
+L18:         if (srcSize < frameHeaderSize+ZSTDv07_blockHeaderSize) return ERROR(srcSize_wrong);
+L19:         if (ZSTDv07_decodeFrameHeader(dctx, src, frameHeaderSize)) return ERROR(corruption_detected);
+L20:         ip += frameHeaderSize; remainingSize -= frameHeaderSize;
+L21:     }
+L22: 
+L23:     /* Loop on each block */
+L24:     while (1) {
+L25:         size_t decodedSize;
+L26:         blockProperties_t blockProperties;
+L27:         size_t const cBlockSize = ZSTDv07_getcBlockSize(ip, iend-ip, &blockProperties);
+L28:         if (ZSTDv07_isError(cBlockSize)) return cBlockSize;
+L29: 
+L30:         ip += ZSTDv07_blockHeaderSize;
+L31:         remainingSize -= ZSTDv07_blockHeaderSize;
+L32:         if (cBlockSize > remainingSize) return ERROR(srcSize_wrong);
+L33: 
+L34:         switch(blockProperties.blockType)
+L35:         {
+L36:         case bt_compressed:
+L37:             decodedSize = ZSTDv07_decompressBlock_internal(dctx, op, oend-op, ip, cBlockSize);
+L38:             break;
+L39:         case bt_raw :
+L40:             decodedSize = ZSTDv07_copyRawBlock(op, oend-op, ip, cBlockSize);
+L41:             break;
+L42:         case bt_rle :
+L43:             decodedSize = ZSTDv07_generateNxBytes(op, oend-op, *ip, blockProperties.origSize);
+L44:             break;
+L45:         case bt_end :
+L46:             /* end of frame */
+L47:             if (remainingSize) return ERROR(srcSize_wrong);
+L48:             decodedSize = 0;
+L49:             break;
+L50:         default:
+L51:             return ERROR(GENERIC);   /* impossible */
+L52:         }
+L53:         if (blockProperties.blockType == bt_end) break;   /* bt_end */
+L54: 
+L55:         if (ZSTDv07_isError(decodedSize)) return decodedSize;
+L56:         if (dctx->fParams.checksumFlag) XXH64_update(&dctx->xxhState, op, decodedSize);
+L57:         op += decodedSize;
+L58:         ip += cBlockSize;
+L59:         remainingSize -= cBlockSize;
+L60:     }
+L61: 
+L62:     return op-ostart;
+L63: }
+
+## Caller level 4
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v07.c::('func', 'ZBUFFv07_decompressContinue', 'size_t', False, ('ZBUFFv07_DCtx*', 'void*', 'size_t*', 'constvoid*', 'size_t*'))
+
+L001: size_t ZBUFFv07_decompressContinue(ZBUFFv07_DCtx* zbd,
+L002:                                 void* dst, size_t* dstCapacityPtr,
+L003:                           const void* src, size_t* srcSizePtr)
+L004: {
+L005:     const char* const istart = (const char*)src;
+L006:     const char* const iend = istart + *srcSizePtr;
+L007:     const char* ip = istart;
+L008:     char* const ostart = (char*)dst;
+L009:     char* const oend = ostart + *dstCapacityPtr;
+L010:     char* op = ostart;
+L011:     U32 notDone = 1;
+L012: 
+L013:     while (notDone) {
+L014:         switch(zbd->stage)
+L015:         {
+L016:         case ZBUFFds_init :
+L017:             return ERROR(init_missing);
+L018: 
+L019:         case ZBUFFds_loadHeader :
+L020:             {   size_t const hSize = ZSTDv07_getFrameParams(&(zbd->fParams), zbd->headerBuffer, zbd->lhSize);
+L021:                 if (ZSTDv07_isError(hSize)) return hSize;
+L022:                 if (hSize != 0) {
+L023:                     size_t const toLoad = hSize - zbd->lhSize;   /* if hSize!=0, hSize > zbd->lhSize */
+L024:                     if (toLoad > (size_t)(iend-ip)) {   /* not enough input to load full header */
+L025:                         memcpy(zbd->headerBuffer + zbd->lhSize, ip, iend-ip);
+L026:                         zbd->lhSize += iend-ip;
+L027:                         *dstCapacityPtr = 0;
+L028:                         return (hSize - zbd->lhSize) + ZSTDv07_blockHeaderSize;   /* remaining header bytes + next block header */
+L029:                     }
+L030:                     memcpy(zbd->headerBuffer + zbd->lhSize, ip, toLoad); zbd->lhSize = hSize; ip += toLoad;
+L031:                     break;
+L032:             }   }
+L033: 
+L034:             /* Consume header */
+L035:             {   size_t const h1Size = ZSTDv07_nextSrcSizeToDecompress(zbd->zd);  /* == ZSTDv07_frameHeaderSize_min */
+L036:                 size_t const h1Result = ZSTDv07_decompressContinue(zbd->zd, NULL, 0, zbd->headerBuffer, h1Size);
+L037:                 if (ZSTDv07_isError(h1Result)) return h1Result;
+L038:                 if (h1Size < zbd->lhSize) {   /* long header */
+L039:                     size_t const h2Size = ZSTDv07_nextSrcSizeToDecompress(zbd->zd);
+L040:                     size_t const h2Result = ZSTDv07_decompressContinue(zbd->zd, NULL, 0, zbd->headerBuffer+h1Size, h2Size);
+L041:                     if (ZSTDv07_isError(h2Result)) return h2Result;
+L042:             }   }
+L043: 
+L044:             zbd->fParams.windowSize = MAX(zbd->fParams.windowSize, 1U << ZSTDv07_WINDOWLOG_ABSOLUTEMIN);
+L045: 
+L046:             /* Frame header instruct buffer sizes */
+L047:             {   size_t const blockSize = MIN(zbd->fParams.windowSize, ZSTDv07_BLOCKSIZE_ABSOLUTEMAX);
+L048:                 zbd->blockSize = blockSize;
+L049:                 if (zbd->inBuffSize < blockSize) {
+L050:                     zbd->customMem.customFree(zbd->customMem.opaque, zbd->inBuff);
+L051:                     zbd->inBuffSize = blockSize;
+L052:                     zbd->inBuff = (char*)zbd->customMem.customAlloc(zbd->customMem.opaque, blockSize);
+L053:                     if (zbd->inBuff == NULL) return ERROR(memory_allocation);
+L054:                 }
+L055:                 {   size_t const neededOutSize = zbd->fParams.windowSize + blockSize + WILDCOPY_OVERLENGTH * 2;
+L056:                     if (zbd->outBuffSize < neededOutSize) {
+L057:                         zbd->customMem.customFree(zbd->customMem.opaque, zbd->outBuff);
+L058:                         zbd->outBuffSize = neededOutSize;
+L059:                         zbd->outBuff = (char*)zbd->customMem.customAlloc(zbd->customMem.opaque, neededOutSize);
+L060:                         if (zbd->outBuff == NULL) return ERROR(memory_allocation);
+L061:             }   }   }
+L062:             zbd->stage = ZBUFFds_read;
+L063:             /* pass-through */
+L064: 	    /* fall-through */
+L065:         case ZBUFFds_read:
+L066:             {   size_t const neededInSize = ZSTDv07_nextSrcSizeToDecompress(zbd->zd);
+L067:                 if (neededInSize==0) {  /* end of frame */
+L068:                     zbd->stage = ZBUFFds_init;
+L069:                     notDone = 0;
+L070:                     break;
+L071:                 }
+L072:                 if ((size_t)(iend-ip) >= neededInSize) {  /* decode directly from src */
+L073:                     const int isSkipFrame = ZSTDv07_isSkipFrame(zbd->zd);
+L074:                     size_t const decodedSize = ZSTDv07_decompressContinue(zbd->zd,
+L075:                         zbd->outBuff + zbd->outStart, (isSkipFrame ? 0 : zbd->outBuffSize - zbd->outStart),
+L076:                         ip, neededInSize);
+L077:                     if (ZSTDv07_isError(decodedSize)) return decodedSize;
+L078:                     ip += neededInSize;
+L079:                     if (!decodedSize && !isSkipFrame) break;   /* this was just a header */
+L080:                     zbd->outEnd = zbd->outStart +  decodedSize;
+L081:                     zbd->stage = ZBUFFds_flush;
+L082:                     break;
+L083:                 }
+L084:                 if (ip==iend) { notDone = 0; break; }   /* no more input */
+L085:                 zbd->stage = ZBUFFds_load;
+L086:             }
+L087: 	    /* fall-through */
+L088:         case ZBUFFds_load:
+L089:             {   size_t const neededInSize = ZSTDv07_nextSrcSizeToDecompress(zbd->zd);
+L090:                 size_t const toLoad = neededInSize - zbd->inPos;   /* should always be <= remaining space within inBuff */
+L091:                 size_t loadedSize;
+L092:                 if (toLoad > zbd->inBuffSize - zbd->inPos) return ERROR(corruption_detected);   /* should never happen */
+L093:                 loadedSize = ZBUFFv07_limitCopy(zbd->inBuff + zbd->inPos, toLoad, ip, iend-ip);
+L094:                 ip += loadedSize;
+L095:                 zbd->inPos += loadedSize;
+L096:                 if (loadedSize < toLoad) { notDone = 0; break; }   /* not enough input, wait for more */
+L097: 
+L098:                 /* decode loaded input */
+L099:                 {  const int isSkipFrame = ZSTDv07_isSkipFrame(zbd->zd);
+L100:                    size_t const decodedSize = ZSTDv07_decompressContinue(zbd->zd,
+L101:                         zbd->outBuff + zbd->outStart, zbd->outBuffSize - zbd->outStart,
+L102:                         zbd->inBuff, neededInSize);
+L103:                     if (ZSTDv07_isError(decodedSize)) return decodedSize;
+L104:                     zbd->inPos = 0;   /* input is consumed */
+L105:                     if (!decodedSize && !isSkipFrame) { zbd->stage = ZBUFFds_read; break; }   /* this was just a header */
+L106:                     zbd->outEnd = zbd->outStart +  decodedSize;
+L107:                     zbd->stage = ZBUFFds_flush;
+L108:                     /* break; */
+L109:                     /* pass-through */
+L110:                 }
+L111: 	    }
+L112: 	    /* fall-through */
+L113:         case ZBUFFds_flush:
+L114:             {   size_t const toFlushSize = zbd->outEnd - zbd->outStart;
+L115:                 size_t const flushedSize = ZBUFFv07_limitCopy(op, oend-op, zbd->outBuff + zbd->outStart, toFlushSize);
+L116:                 op += flushedSize;
+L117:                 zbd->outStart += flushedSize;
+L118:                 if (flushedSize == toFlushSize) {
+L119:                     zbd->stage = ZBUFFds_read;
+L120:                     if (zbd->outStart + zbd->blockSize > zbd->outBuffSize)
+L121:                         zbd->outStart = zbd->outEnd = 0;
+L122:                     break;
+L123:                 }
+L124:                 /* cannot flush everything */
+L125:                 notDone = 0;
+L126:                 break;
+L127:             }
+L128:         default: return ERROR(GENERIC);   /* impossible */
+L129:     }   }
+L130: 
+L131:     /* result */
+L132:     *srcSizePtr = ip-istart;
+L133:     *dstCapacityPtr = op-ostart;
+L134:     {   size_t nextSrcSizeHint = ZSTDv07_nextSrcSizeToDecompress(zbd->zd);
+L135:         nextSrcSizeHint -= zbd->inPos;   /* already loaded*/
+L136:         return nextSrcSizeHint;
+L137:     }
+L138: }
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v07.c::('func', 'ZSTDv07_decompress_usingDict', 'size_t', False, ('ZSTDv07_DCtx*', 'void*', 'size_t', 'constvoid*', 'size_t', 'constvoid*', 'size_t'))
+
+L1: size_t ZSTDv07_decompress_usingDict(ZSTDv07_DCtx* dctx,
+L2:                                  void* dst, size_t dstCapacity,
+L3:                                  const void* src, size_t srcSize,
+L4:                                  const void* dict, size_t dictSize)
+L5: {
+L6:     ZSTDv07_decompressBegin_usingDict(dctx, dict, dictSize);
+L7:     ZSTDv07_checkContinuity(dctx, dst);
+L8:     return ZSTDv07_decompressFrame(dctx, dst, dstCapacity, src, srcSize);
+L9: }
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v07.c::('func', 'ZSTDv07_decompress_usingPreparedDCtx', 'size_t', True, ('ZSTDv07_DCtx*', 'constZSTDv07_DCtx*', 'void*', 'size_t', 'constvoid*', 'size_t'))
+
+L1: static size_t ZSTDv07_decompress_usingPreparedDCtx(ZSTDv07_DCtx* dctx, const ZSTDv07_DCtx* refDCtx,
+L2:                                          void* dst, size_t dstCapacity,
+L3:                                    const void* src, size_t srcSize)
+L4: {
+L5:     ZSTDv07_copyDCtx(dctx, refDCtx);
+L6:     ZSTDv07_checkContinuity(dctx, dst);
+L7:     return ZSTDv07_decompressFrame(dctx, dst, dstCapacity, src, srcSize);
+L8: }
+
+## Caller level 5
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v07.c::('func', 'ZSTDv07_decompressDCtx', 'size_t', False, ('ZSTDv07_DCtx*', 'void*', 'size_t', 'constvoid*', 'size_t'))
+
+L1: size_t ZSTDv07_decompressDCtx(ZSTDv07_DCtx* dctx, void* dst, size_t dstCapacity, const void* src, size_t srcSize)
+L2: {
+L3:     return ZSTDv07_decompress_usingDict(dctx, dst, dstCapacity, src, srcSize, NULL, 0);
+L4: }
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v07.c::('func', 'ZSTDv07_decompress_usingDDict', 'ZSTDLIBv07_API', False, ('ZSTDv07_DCtx*', 'void*', 'size_t', 'constvoid*', 'size_t', 'constZSTDv07_DDict*'))
+
+L1: ZSTDLIBv07_API size_t ZSTDv07_decompress_usingDDict(ZSTDv07_DCtx* dctx,
+L2:                                            void* dst, size_t dstCapacity,
+L3:                                      const void* src, size_t srcSize,
+L4:                                      const ZSTDv07_DDict* ddict)
+L5: {
+L6:     return ZSTDv07_decompress_usingPreparedDCtx(dctx, ddict->refContext,
+L7:                                            dst, dstCapacity,
+L8:                                            src, srcSize);
+L9: }
+
+## Caller level 6
+
+### Caller function: /home/alye/sniptest/cloned/zstd/lib/legacy/zstd_v07.c::('func', 'ZSTDv07_decompress', 'size_t', False, ('void*', 'size_t', 'constvoid*', 'size_t'))
+
+L01: size_t ZSTDv07_decompress(void* dst, size_t dstCapacity, const void* src, size_t srcSize)
+L02: {
+L03: #if defined(ZSTDv07_HEAPMODE) && (ZSTDv07_HEAPMODE==1)
+L04:     size_t regenSize;
+L05:     ZSTDv07_DCtx* const dctx = ZSTDv07_createDCtx();
+L06:     if (dctx==NULL) return ERROR(memory_allocation);
+L07:     regenSize = ZSTDv07_decompressDCtx(dctx, dst, dstCapacity, src, srcSize);
+L08:     ZSTDv07_freeDCtx(dctx);
+L09:     return regenSize;
+L10: #else   /* stack mode */
+L11:     ZSTDv07_DCtx dctx;
+L12:     return ZSTDv07_decompressDCtx(&dctx, dst, dstCapacity, src, srcSize);
+L13: #endif
+L14: }

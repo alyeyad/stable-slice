@@ -1,0 +1,57 @@
+The key question is whether `highThreshold` can underflow (wrap around as a `U32`) during the loop at L21-L28, causing `tableDecode[highThreshold--]` to access memory out of bounds.
+
+**Analysis:**
+
+- `highThreshold` is `U32` initialized to `tableSize - 1` (L09), where `tableSize = 1 << tableLog`.
+- The loop runs for `s` from 0 to `maxSV1 - 1` (L21), and each time `normalizedCounter[s] == -1`, `highThreshold` is decremented (L23).
+- The number of symbols with `normalizedCounter[s] == -1` (low-probability symbols) can be at most `maxSV1` (up to `FSEv07_MAX_SYMBOL_VALUE + 1`).
+- If the number of `-1` entries exceeds `tableSize`, `highThreshold` would wrap around (underflow as `U32`), and `tableDecode[highThreshold--]` would write far out of bounds.
+
+**Is this constrained?**
+
+The FSE normalized counter constraint requires that the sum of all `normalizedCounter[s]` values (where `-1` counts as 1 for the purpose of table filling) equals `tableSize`. So the number of `-1` entries plus the sum of positive entries must equal `tableSize`. This means the number of `-1` entries is at most `tableSize`. If exactly `tableSize` entries are `-1`, `highThreshold` would reach `0xFFFFFFFF` after the last decrement (after writing to index 0), which is an out-of-bounds access.
+
+However, this constraint is enforced by `FSEv07_readNCount` (which validates the normalized counter). But the `normalizedCounter` is derived from attacker-controlled compressed data. If `FSEv07_readNCount` does not strictly enforce that the sum equals `tableSize`, a malformed input could have more `-1` entries than `tableSize` allows, causing underflow.
+
+Looking at the callers: `normalizedCounter` comes from `FSEv07_readNCount` on compressed input (attacker-controlled). The function `FSEv07_buildDTable` itself only checks `maxSymbolValue` and `tableLog` bounds (L12-L13), but does **not** validate that the number of `-1` entries is less than `tableSize`. There is no guard in `FSEv07_buildDTable` preventing `highThreshold` from underflowing.
+
+This is a known class of vulnerability in FSE table building when the normalized counter is not properly validated before use. The SAST tool correctly identifies this as a potential out-of-bounds write via underflow of `highThreshold`.
+
+```json
+{
+  "label": "TP",
+  "reason": "highThreshold is a U32 initialized to tableSize-1. Each normalizedCounter[s]==-1 decrements it. If the number of -1 entries equals or exceeds tableSize (possible with attacker-controlled compressed input if readNCount does not strictly enforce the sum constraint), highThreshold underflows as U32, causing tableDecode[highThreshold--] to write far out of bounds. FSEv07_buildDTable itself has no guard preventing this underflow.",
+  "evidence": [
+    {
+      "file": "zstd/lib/legacy/zstd_v07.c",
+      "lines": "L09",
+      "role": "dangerous_source",
+      "note": "highThreshold initialized to tableSize-1 as U32; if decremented more than tableSize times it wraps around to a huge value"
+    },
+    {
+      "file": "zstd/lib/legacy/zstd_v07.c",
+      "lines": "L21-L24",
+      "role": "taint_propagator",
+      "note": "Loop over normalizedCounter (from attacker-controlled input); each -1 entry decrements highThreshold with no lower-bound check"
+    },
+    {
+      "file": "zstd/lib/legacy/zstd_v07.c",
+      "lines": "L23",
+      "role": "dangerous_sink",
+      "note": "tableDecode[highThreshold--].symbol write: if highThreshold underflows, this is an out-of-bounds write to a huge index"
+    },
+    {
+      "file": "zstd/lib/legacy/zstd_v07.c",
+      "lines": "L12-L13",
+      "role": "mitigation",
+      "note": "Only maxSymbolValue and tableLog are range-checked; no check that the count of -1 entries is less than tableSize, so underflow is not prevented"
+    },
+    {
+      "file": "zstd/lib/legacy/zstd_v07.c",
+      "lines": "L13",
+      "role": "context",
+      "note": "Caller FSEv07_decompress passes normalizedCounter from FSEv07_readNCount on attacker-supplied cSrc, making the normalized counter attacker-controlled"
+    }
+  ]
+}
+```

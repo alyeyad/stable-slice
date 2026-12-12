@@ -1,0 +1,69 @@
+Looking at the SAST finding, the flagged line is:
+
+```c
+tableDecode[highThreshold--].symbol = (FSEv05_FUNCTION_TYPE)s;
+```
+
+**Analysis of the adverse condition:**
+
+The key question is: can `highThreshold` underflow (wrap around as a `U32`) or go out of bounds relative to `tableDecode`?
+
+- `highThreshold` is initialized to `tableSize - 1` (L11), where `tableSize = 1 << tableLog`.
+- The loop at L23 iterates `s` from `0` to `maxSymbolValue` inclusive.
+- Each time `normalizedCounter[s] == -1`, `highThreshold` is post-decremented.
+- `tableDecode` has `tableSize` entries (allocated as `dt+1` with `tableSize` elements).
+
+**The underflow scenario:**
+
+If the number of symbols with `normalizedCounter[s] == -1` exceeds `tableSize`, then `highThreshold` would wrap around (since it's `U32`), becoming a very large value, and `tableDecode[highThreshold--]` would write far out of bounds.
+
+**Are there guards?**
+
+- L17: `maxSymbolValue > FSEv05_MAX_SYMBOL_VALUE` → error return.
+- L18: `tableLog > FSEv05_MAX_TABLELOG` → error return.
+- There is **no check** that the count of `-1` entries in `normalizedCounter` is bounded by `tableSize`. The `normalizedCounter` values come from `FSEv05_readNCount` which parses attacker-controlled compressed data. A malformed input could have more `-1` entries than `tableSize` allows.
+
+**Attacker-controlled path:**
+
+From the caller chain, `normalizedCounter` is populated by `FSEv05_readNCount` from compressed input (e.g., `FSEv05_decompress` → `FSEv05_readNCount` → `FSEv05_buildDTable`). A crafted input could produce many `-1` entries in `normalizedCounter`, causing `highThreshold` to underflow and the write to go out of bounds.
+
+This is a real out-of-bounds write vulnerability triggered by malformed/attacker-controlled compressed data.
+
+```json
+{
+  "label": "TP",
+  "reason": "If the number of symbols with normalizedCounter[s]==-1 exceeds tableSize, highThreshold (U32) underflows and tableDecode[highThreshold--] writes far out of bounds. normalizedCounter is populated from attacker-controlled compressed input via FSEv05_readNCount, and there is no check bounding the count of -1 entries against tableSize before the loop.",
+  "evidence": [
+    {
+      "file": "zstd/lib/legacy/zstd_v05.c",
+      "lines": "L25",
+      "role": "dangerous_sink",
+      "note": "tableDecode[highThreshold--].symbol write: if highThreshold underflows (U32 wraps), this is an out-of-bounds write"
+    },
+    {
+      "file": "zstd/lib/legacy/zstd_v05.c",
+      "lines": "L11",
+      "role": "context",
+      "note": "highThreshold initialized to tableSize-1; decremented each time normalizedCounter[s]==-1 with no lower bound check"
+    },
+    {
+      "file": "zstd/lib/legacy/zstd_v05.c",
+      "lines": "L23-L30",
+      "role": "dangerous_source",
+      "note": "Loop over normalizedCounter (attacker-controlled) with no guard on how many -1 entries exist relative to tableSize; each -1 decrements highThreshold"
+    },
+    {
+      "file": "zstd/lib/legacy/zstd_v05.c",
+      "lines": "L17-L18",
+      "role": "mitigation",
+      "note": "Sanity checks on maxSymbolValue and tableLog exist, but no check that count of -1 entries <= tableSize, so underflow is not prevented"
+    },
+    {
+      "file": "zstd/lib/legacy/zstd_v05.c",
+      "lines": "L14",
+      "role": "dangerous_source",
+      "note": "FSEv05_readNCount populates normalizedCounter from attacker-supplied compressed bytes; malformed input can produce arbitrarily many -1 entries"
+    }
+  ]
+}
+```

@@ -1,0 +1,72 @@
+Looking at the SAST finding, I need to identify the specific buffer overflow risk in `pixHtmlViewer`. The function uses a fixed 512-byte `charbuf` and performs multiple `snprintf`/`sprintf` operations with user-controlled inputs.
+
+**Key observations:**
+
+1. **L044**: `snprintf(charbuf, sizeof(charbuf), "mkdir -p %s", dirout)` — uses `sizeof(charbuf)`, safe.
+2. **L059**: `snprintf(charbuf, sizeof(charbuf), "%s/%s.html", dirout, rootname)` — uses `sizeof(charbuf)`, safe.
+3. **L061**: `snprintf(charbuf, sizeof(charbuf), "%s/%s-links.html", dirout, rootname)` — uses `sizeof(charbuf)`, safe.
+4. **L085**: `snprintf(charbuf, sizeof(charbuf), "%s_thumb_%03d", rootname, index)` — uses `sizeof(charbuf)`, safe.
+5. **L098**: `snprintf(charbuf, sizeof(charbuf), "%s_view_%03d", rootname, index)` — uses `sizeof(charbuf)`, safe.
+6. **L111**: `sprintf(charbuf, "<frameset cols=\"%d, *\">", thumbwidth + 30)` — integer, safe.
+7. **L113**: `sprintf(charbuf, "<frame name=\"thumbs\" src=\"%s\">", linknameshort)` — **no bounds check**, `linknameshort` is derived from `rootname` (attacker-controlled via `argv[3]`).
+8. **L115-116**: `sprintf(charbuf, "<frame name=\"views\" src=\"%s\">", sarrayGetString(...))` — **no bounds check**, string from saviews (derived from `rootname`).
+9. **L134**: `sprintf(charbuf, "<a href=\"%s\" TARGET=views><img src=\"%s\">", viewfile, thumbfile)` — **no bounds check**, both strings derived from `rootname`.
+
+Lines L111, L113, L115, L134 use `sprintf` (not `snprintf`) with user-controlled strings into a fixed 512-byte buffer. The `rootname` comes directly from `argv[3]` with no length validation. A sufficiently long `rootname` would overflow `charbuf`.
+
+```json
+{
+  "label": "TP",
+  "reason": "Multiple sprintf calls (L111, L113, L115, L134) write user-controlled strings into the fixed 512-byte charbuf without bounds checking. rootname comes directly from argv[3] with no length validation; a long rootname causes buffer overflow via linknameshort (derived from rootname) at L113, or via saviews strings (also derived from rootname) at L115 and L134.",
+  "evidence": [
+    {
+      "file": "prog/htmlviewer.c",
+      "lines": "L13-L15",
+      "role": "dangerous_source",
+      "note": "rootname, dirin, dirout are taken directly from argv with no length validation before being passed to pixHtmlViewer."
+    },
+    {
+      "file": "unknown",
+      "lines": "L012",
+      "role": "context",
+      "note": "charbuf is a fixed 512-byte stack buffer used as the destination for all sprintf/snprintf calls."
+    },
+    {
+      "file": "unknown",
+      "lines": "L063",
+      "role": "taint_propagator",
+      "note": "linknameshort is derived from rootname (attacker-controlled) via stringJoin."
+    },
+    {
+      "file": "unknown",
+      "lines": "L085",
+      "role": "taint_propagator",
+      "note": "saviews/sathumbs entries are built from rootname with snprintf (bounded), but the resulting strings are later used in unbounded sprintf calls."
+    },
+    {
+      "file": "unknown",
+      "lines": "L111",
+      "role": "dangerous_sink",
+      "note": "sprintf with no bounds check; though this particular call uses only an integer, it sets the pattern."
+    },
+    {
+      "file": "unknown",
+      "lines": "L113",
+      "role": "dangerous_sink",
+      "note": "sprintf(charbuf, \"<frame name=\\\"thumbs\\\" src=\\\"%s\\\">\", linknameshort) — no bounds check; linknameshort is attacker-controlled via rootname."
+    },
+    {
+      "file": "unknown",
+      "lines": "L115-L116",
+      "role": "dangerous_sink",
+      "note": "sprintf(charbuf, \"<frame name=\\\"views\\\" src=\\\"%s\\\">\", sarrayGetString(...)) — no bounds check; string derived from rootname."
+    },
+    {
+      "file": "unknown",
+      "lines": "L134-L135",
+      "role": "dangerous_sink",
+      "note": "sprintf(charbuf, \"<a href=\\\"%s\\\" TARGET=views><img src=\\\"%s\\\">\", viewfile, thumbfile) — no bounds check; both strings derived from rootname."
+    }
+  ]
+}
+```

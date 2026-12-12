@@ -1,0 +1,24 @@
+{
+  "label": "TP",
+  "reason": "The function uses an attacker-controlled Content-Length value from the HTTP response. In non-chunked mode, when content_length > 0 but is less than the already-accumulated content_buf_used, the subtraction at L190 (n = content_length - content_buf_used) underflows, producing a very large size. This large n is then passed to memcpy at L202, causing a buffer overflow on the heap-allocated content_buf.",
+  "evidence": [
+    {
+      "file": "unknown",
+      "lines": "L87",
+      "role": "dangerous_source",
+      "note": "content_length is set from the HTTP response header 'Content-Length' via atoi, making it attacker-controlled."
+    },
+    {
+      "file": "unknown",
+      "lines": "L190",
+      "role": "taint_propagator",
+      "note": "When content_length is positive but smaller than content_buf_used, the computation 'n = content_length - content_buf_used' underflows (unsigned arithmetic), yielding a huge value for n."
+    },
+    {
+      "file": "unknown",
+      "lines": "L202",
+      "role": "dangerous_sink",
+      "note": "memcpy copies n bytes into content_buf, which was not allocated large enough to hold the underflow-driven amount, resulting in a heap buffer overflow."
+    }
+  ]
+}

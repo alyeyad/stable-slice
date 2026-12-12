@@ -1,0 +1,30 @@
+{
+  "label": "TP",
+  "reason": "The function reads a CSC matrix file whose path is attacker-controlled via command-line argument. It parses the file into allocated arrays without checking that the number of data lines remains within the allocated bounds before each write. Specifically, the loop index l_i is incremented for each parsed line and used to index (*o_row_idx) up to the total number of data lines; if the file contains more lines than the header’s element count, the write at L093 can overflow the heap buffer. No in-loop guard prevents this before the final mismatch check at L107.",
+  "evidence": [
+    {
+      "file": "/mnt/slicing/clones/libxsmm_151481489192/samples/edge/bsparse_scsoa.c",
+      "lines": "L007",
+      "role": "dangerous_source",
+      "note": "l_csc_file is taken from argv[6] when argc==7, making the input file path attacker-controlled."
+    },
+    {
+      "file": "/mnt/slicing/clones/libxsmm_151481489192/samples/edge/bsparse_scsoa.c",
+      "lines": "L083-L087",
+      "role": "dangerous_source",
+      "note": "The attacker-controlled l_csc_file is passed to libxsmm_sparse_csc_reader, reaching the tainted file open and read."
+    },
+    {
+      "file": "unknown",
+      "lines": "L093",
+      "role": "dangerous_sink",
+      "note": "Write to (*o_row_idx)[l_i] may occur when l_i equals or exceeds the allocated *o_element_count because no bounds check is performed inside the reading loop."
+    },
+    {
+      "file": "unknown",
+      "lines": "L095",
+      "role": "taint_propagator",
+      "note": "l_i is incremented after each successfully parsed data line without verifying it is below *o_element_count."
+    }
+  ]
+}

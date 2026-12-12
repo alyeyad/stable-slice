@@ -1,0 +1,36 @@
+{
+  "label": "TP",
+  "reason": "The function reads TIFF tags including ROWSPERSTRIP from attacker-controlled input. For strip‑oriented TIFF images, the buffer `pixels` is allocated (via `AcquireQuantumInfo`) to hold a single row of pixels, yet `TIFFReadRGBAStrip` writes up to `rows_per_strip` rows into it. An attacker can set `rows_per_strip` larger than 1, causing a heap buffer overflow.",
+  "evidence": [
+    {
+      "file": "unknown",
+      "lines": "L0501",
+      "role": "dangerous_source",
+      "note": "Attacker-controlled rows_per_strip is read from TIFF file."
+    },
+    {
+      "file": "unknown",
+      "lines": "L0506",
+      "role": "taint_propagator",
+      "note": "rows_per_strip leads to method=ReadStripMethod, enabling the strip reading path."
+    },
+    {
+      "file": "unknown",
+      "lines": "L0536",
+      "role": "taint_propagator",
+      "note": "pixels points to a buffer allocated for a single row (via AcquireQuantumInfo)."
+    },
+    {
+      "file": "unknown",
+      "lines": "L0787",
+      "role": "dangerous_sink",
+      "note": "TIFFReadRGBAStrip writes up to rows_per_strip rows into the under‑sized pixels buffer, causing heap overflow."
+    },
+    {
+      "file": "unknown",
+      "lines": "L0001",
+      "role": "dangerous_sink",
+      "note": "SAST‑flagged closing brace of the vulnerable function containing the overflow."
+    }
+  ]
+}

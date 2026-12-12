@@ -1,0 +1,54 @@
+Looking at the flagged line:
+
+```c
+tableDecode[highThreshold--].symbol = (FSE_FUNCTION_TYPE)s;
+```
+
+**Analysis:**
+
+`highThreshold` starts at `tableSize - 1` where `tableSize = 1 << tableLog`. The loop runs for `s` from 0 to `maxSymbolValue`, and each time `normalizedCounter[s] == -1`, `highThreshold` is decremented.
+
+The key question: can `highThreshold` underflow (wrap around as `U32`) or go out of bounds of `tableDecode`?
+
+`tableDecode` has `tableSize` entries (indices 0 to `tableSize-1`). `highThreshold` starts at `tableSize-1`. Each decrement moves it toward 0. As long as the number of symbols with `normalizedCounter[s] == -1` is less than `tableSize`, the index stays in bounds.
+
+However, `normalizedCounter` comes from `FSE_readNCount` which processes attacker-controlled compressed data. The sanity checks only verify `maxSymbolValue <= FSE_MAX_SYMBOL_VALUE` and `tableLog <= FSE_MAX_TABLELOG`. There is no check that the number of `-1` entries in `normalizedCounter` is bounded by `tableSize`. 
+
+If an attacker crafts input where more than `tableSize` symbols have `normalizedCounter[s] == -1`, then `highThreshold` would underflow (wrap around as `U32` to a very large value), causing `tableDecode[highThreshold--]` to access memory far outside the allocated `dt` buffer — a heap out-of-bounds write.
+
+The `FSE_readNCount` function is supposed to produce a valid normalized counter (sum = tableSize), but the calling code in `ZSTD_decodeSeqHeaders` does not check the return value of `FSE_buildDTable` for errors (line L059, L078, L096 in that caller), and even in `FSE_decompress` the check is present. More critically, the internal invariant that the sum of all normalized counts equals `tableSize` is not explicitly verified before this loop in `FSE_buildDTable` itself.
+
+Given that the input is attacker-controlled compressed data flowing through `FSE_readNCount` → `FSE_buildDTable`, and there is no explicit guard in `FSE_buildDTable` preventing `highThreshold` from underflowing if the normalized counter has too many `-1` entries, this is a plausible heap out-of-bounds write.
+
+```json
+{
+  "label": "TP",
+  "reason": "highThreshold (U32, starts at tableSize-1) is decremented each time normalizedCounter[s]==-1. With attacker-controlled compressed input, if more than tableSize symbols have normalizedCounter[s]==-1, highThreshold underflows as U32 and tableDecode[highThreshold--] writes far outside the allocated dt buffer. FSE_buildDTable has no guard bounding the number of -1 entries against tableSize before this loop.",
+  "evidence": [
+    {
+      "file": "zstd/lib/legacy/zstd_v04.c",
+      "lines": "L14",
+      "role": "dangerous_source",
+      "note": "FSE_readNCount processes attacker-controlled compressed data (istart/cSrc) and populates normalizedCounter (counting array), which is then passed to FSE_buildDTable."
+    },
+    {
+      "file": "zstd/lib/legacy/zstd_v04.c",
+      "lines": "L11",
+      "role": "taint_propagator",
+      "note": "highThreshold initialized to tableSize-1; decremented without a lower-bound guard each time normalizedCounter[s]==-1 in the loop."
+    },
+    {
+      "file": "zstd/lib/legacy/zstd_v04.c",
+      "lines": "L17-L18",
+      "role": "mitigation",
+      "note": "Sanity checks bound maxSymbolValue and tableLog, but do not bound the count of -1 entries in normalizedCounter relative to tableSize, leaving the underflow path open."
+    },
+    {
+      "file": "zstd/lib/legacy/zstd_v04.c",
+      "lines": "L27",
+      "role": "dangerous_sink",
+      "note": "If highThreshold underflows (wraps as U32), tableDecode[highThreshold--] writes outside the allocated dt buffer, causing a heap out-of-bounds write / crash."
+    }
+  ]
+}
+```

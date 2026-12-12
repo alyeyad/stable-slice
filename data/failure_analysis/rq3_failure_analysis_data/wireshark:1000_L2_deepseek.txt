@@ -1,0 +1,30 @@
+{
+  "label": "TP",
+  "reason": "The packet length pkt_len (attacker-controlled from the file line) is used to size the output buffer via ws_buffer_assure_space(buf, pkt_len). However, the hex dump parsing loop writes up to hex_lines * 16 bytes, where hex_lines = ceil(pkt_len/16). When pkt_len is not a multiple of 16, hex_lines * 16 > pkt_len, causing a write beyond the allocated buffer size. The existing checks (pkt_len < 0 and pkt_len > WTAP_MAX_PACKET_SIZE) do not prevent this overflow.",
+  "evidence": [
+    {
+      "file": "wiretap/cosine.c",
+      "lines": "L018-L023",
+      "role": "dangerous_source",
+      "note": "pkt_len is read from the attacker-controlled capture file via sscanf."
+    },
+    {
+      "file": "wiretap/cosine.c",
+      "lines": "L114",
+      "role": "taint_propagator",
+      "note": "hex_lines is computed from pkt_len as ceil(pkt_len/16), which will later cause excess writes when pkt_len % 16 != 0."
+    },
+    {
+      "file": "wiretap/cosine.c",
+      "lines": "L127",
+      "role": "dangerous_sink",
+      "note": "parse_single_hex_dump_line writes up to 16 bytes at offset i*16 into a buffer that is only guaranteed to have pkt_len bytes; for pkt_len not divisible by 16 this overflows the buffer."
+    },
+    {
+      "file": "wiretap/cosine.c",
+      "lines": "L109",
+      "role": "context",
+      "note": "Buffer is assured to have at least pkt_len bytes, but the subsequent writes exceed that size when pkt_len % 16 != 0."
+    }
+  ]
+}

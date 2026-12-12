@@ -1,0 +1,53 @@
+Looking at the SAST finding, the warning is about a potential global-buffer-overflow at:
+
+```c
+offset = OF_base[ofCode] + BITv07_readBits(&(seqState->DStream), ofBits);
+```
+
+The key question is: can `ofCode` exceed the bounds of `OF_base[MaxOff+1]`?
+
+**Analysis of `ofCode`:**
+- `ofCode` comes from `FSEv07_peekSymbol(&(seqState->stateOffb))` (L07)
+- The comment says `/* <= maxOff, by table construction */`
+- `OF_base` is declared as `static const U32 OF_base[MaxOff+1]` with 29 entries (indices 0..28)
+- The FSE state machine is initialized from `DTableOffb`, which is built from the compressed stream data
+
+**The critical issue:**
+The FSE decoding table (`DTableOffb`) is built from attacker-controlled compressed data. The `FSEv07_peekSymbol` function reads a symbol from the FSE state, and the symbol value depends on the FSE table that was decoded from the input. If the FSE table construction doesn't strictly enforce that symbols are bounded by `MaxOff`, then `ofCode` could exceed `MaxOff`, causing an out-of-bounds read on `OF_base`.
+
+The comment "by table construction" is a design assertion, not a runtime check. The FSE table is built from untrusted input data in `ZSTDv07_decodeSeqHeaders`. If the table construction code doesn't validate that all symbol values are ≤ MaxOff, a malicious input could produce an `ofCode` > MaxOff.
+
+This is a legacy decoder (zstd_v07.c) processing external compressed data. The entire call chain accepts external `src` data without any visible guard that bounds `ofCode` before the array access. The "by table construction" comment is an informal assertion, not a verified runtime check visible in the provided code.
+
+```json
+{
+  "label": "UNKNOWN",
+  "reason": "The safety of OF_base[ofCode] depends entirely on whether FSEv07_peekSymbol can return a value exceeding MaxOff. The comment 'by table construction' is an informal assertion, not a visible runtime check. The FSE table is built from attacker-controlled compressed data in ZSTDv07_decodeSeqHeaders, but the table construction code is not provided. Without seeing FSEv07_peekSymbol and the FSE table-building logic, it is impossible to confirm whether ofCode is strictly bounded to [0, MaxOff].",
+  "evidence": [
+    {
+      "file": "lib/legacy/zstd_v07.c",
+      "lines": "L07",
+      "role": "dangerous_source",
+      "note": "ofCode is read from FSE state initialized from attacker-controlled compressed input; comment claims it is bounded by table construction but no runtime check is visible"
+    },
+    {
+      "file": "lib/legacy/zstd_v07.c",
+      "lines": "L36",
+      "role": "dangerous_sink",
+      "note": "OF_base[ofCode] is accessed without an explicit bounds check; if ofCode > MaxOff (28), this is an out-of-bounds read"
+    },
+    {
+      "file": "lib/legacy/zstd_v07.c",
+      "lines": "L25-L29",
+      "role": "context",
+      "note": "OF_base has MaxOff+1 entries; MaxOff value and whether FSE table construction enforces this bound is not visible in provided code"
+    },
+    {
+      "file": "lib/legacy/zstd_v07.c",
+      "lines": "L22",
+      "role": "mitigation",
+      "note": "ZSTDv07_decodeSeqHeaders builds the FSE tables from input; whether it validates symbol range is not shown"
+    }
+  ]
+}
+```
