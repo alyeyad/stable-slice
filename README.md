@@ -259,6 +259,9 @@ The shipped manifests are **thin**: they contain the warning location, type, and
 cloning/source info, but not the callers or function bodies. You regenerate that
 context by running stages 1–3 above.
 
+The [RQ2 grounding annotations](data/README.md#rq2-grounding-analysis) record
+whether the code shown to the model supported its false-positive verdict.
+
 The [RQ3 failure-analysis artifacts](data/README.md#rq3-failure-analysis)
 include saved context slices, Claude and DeepSeek responses, and manual
 annotations for the failed cases of both models.

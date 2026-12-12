@@ -1,7 +1,8 @@
 # StableSlice Dataset
 
 This folder contains the warning datasets used in the StableSlice study, vendored
-Juliet sources, and the saved artifacts for the RQ3 failure analysis.
+Juliet sources, RQ2 grounding annotations, and the saved artifacts for the RQ3
+failure analysis.
 
 The datasets cover two evaluation settings:
 
@@ -22,6 +23,7 @@ data/
   README.md
   real_world_warnings.jsonl    # 174 real-world warnings (147 FP + 27 TP)
   juliet_warnings.jsonl        # 918 Juliet synthetic warnings (all FP)
+  Grounding Analysis Annotations.xlsx # RQ2 judgments from two annotators
   juliet/
     testcases/                 # vendored Juliet source for the 918 warnings
       <CWE>/<sNN>/<testcase>/...
@@ -133,6 +135,19 @@ distinct warning location), preserving the original
 plus the shared support files (`io.c`, `std_testcase.h`, ...) required to compile and
 to reconstruct the call graph. Every Juliet warning's `file_path` resolves to a file
 under this directory.
+
+---
+
+## RQ2 grounding analysis
+
+[Grounding Analysis Annotations.xlsx](Grounding%20Analysis%20Annotations.xlsx)
+contains manual grounding judgments for 128 real-world warnings that StableSlice
+correctly filtered as false positives. Match the workbook's `Warning ID` to
+`warning_id` in [`real_world_warnings.jsonl`](real_world_warnings.jsonl).
+
+`A1` and `A2` record the two annotators' independent judgments. `YES` means the
+annotator found relevant evidence for the model's rationale in the code shown to
+the model; `NO` means the rationale was not supported by that code.
 
 ---
 
